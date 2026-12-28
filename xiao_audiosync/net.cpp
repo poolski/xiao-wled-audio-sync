@@ -43,6 +43,10 @@ void net_begin(const Settings& settings, std::mutex& lock) {
   WiFi.setHostname(hostname.c_str());
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(false);  // NetPolicy owns retries
+  // The default fast scan joins the first access point with the SSID, even a distant one (seen: -95 dBm,
+  // 4-way handshake timeouts for minutes). A full scan joins the strongest.
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   // Why a connect attempt failed or a connection dropped (to diagnose slow rejoins, e.g. with the AP on).
   WiFi.onEvent(
       [](WiFiEvent_t, WiFiEventInfo_t info) {
