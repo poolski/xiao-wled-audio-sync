@@ -62,8 +62,8 @@ static void test_eq_boost_raises_band_but_not_peak_data() {
   float curve[kBins];
   for (int i = 0; i < kBins; i++) curve[i] = (i >= 19 && i <= 26) ? 4.0f : 1.0f;
   boosted.set_eq_curve(curve);
-  feed_sine(flat, 1000.0f, 100.0f, 100);
-  feed_sine(boosted, 1000.0f, 100.0f, 100);
+  feed_sine(flat, 1000.0f, 800.0f, 100);
+  feed_sine(boosted, 1000.0f, 800.0f, 100);
   AudioDsp::Output a = flat.output(), b = boosted.output();
   CHECK(a.bands[7] > 0 && a.bands[7] < 240);  // not 0 and below the 255 ceiling
   CHECK(b.bands[7] > a.bands[7]);
@@ -78,7 +78,7 @@ static void test_band_energies_follow_signal() {
   feed_sine(dsp, 1000.0f, 3276.8f, 50);
   float avg[kBands];
   dsp.band_energy_averages(avg);
-  CHECK(avg[7] > 100.0f * avg[0]);
+  CHECK(avg[7] > 20.0f * avg[0]);
   CHECK(avg[7] > avg[6] && avg[7] > avg[8]);
 }
 
@@ -153,7 +153,7 @@ static void test_current_band_energies_follow_last_block() {
   feed_sine(dsp, 1000.0f, 1000.0f, 20);
   float e[kBands];
   dsp.band_energies(e);
-  CHECK(e[7] > 100.0f * e[0]);
+  CHECK(e[7] > 20.0f * e[0]);
   feed_sine(dsp, 1000.0f, 0.0f, 20);
   dsp.band_energies(e);
   CHECK(e[7] < 1.0f);
@@ -169,8 +169,8 @@ static void test_bar_trim_scales_bars() {
   float trim[kBands] = {};
   trim[7] = -6.0206f;  // half
   trimmed.set_bar_trim_db(trim);
-  feed_sine(flat, 1000.0f, 100.0f, 100);
-  feed_sine(trimmed, 1000.0f, 100.0f, 100);
+  feed_sine(flat, 1000.0f, 800.0f, 100);
+  feed_sine(trimmed, 1000.0f, 800.0f, 100);
   AudioDsp::Output a = flat.output(), b = trimmed.output();
   CHECK(a.bands[7] > 20 && a.bands[7] < 240);
   CHECK_NEAR(b.bands[7], a.bands[7] / 2.0, 1.0);
@@ -217,7 +217,24 @@ static void test_spectrum_shows_signal_below_squelch() {
   CHECK(raw[23] > 1.0f);
 }
 
-TEST_MAIN(test_spectrum_shows_signal_below_squelch(); test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
+// WLED v16.0.1 fftAddAvg(): sum of the bins * 0.0625, divided by the number of bins.
+static void test_band_energy_is_mean_of_bins() {
+  const std::vector<float> pink = make_pink_noise((size_t)(AudioDsp::kSampleRate), 900.0f, 3);
+  AudioDsp dsp;
+  for (size_t i = 0; i + AudioDsp::kBlock <= pink.size(); i += AudioDsp::kBlock) dsp.process_block(&pink[i], AudioDsp::kBlock);
+  float raw[kBins], corr[kBins], e[kBands];
+  dsp.spectrum(raw, corr);
+  dsp.band_energies(e);
+  for (int b = 0; b < kBands; b++) {
+    const BandRange& r = band_ranges()[b];
+    double sum = 0;
+    for (int i = r.from; i <= r.to; i++) sum += raw[i];
+    const double want = sum * 0.0625 * r.factor / (r.to - r.from + 1);
+    CHECK_NEAR(e[b], want, 1e-3 * want + 1e-6);
+  }
+}
+
+TEST_MAIN(test_band_energy_is_mean_of_bins(); test_spectrum_shows_signal_below_squelch(); test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
           test_spectrum_shows_raw_and_corrected_bins();
           test_current_band_energies_follow_last_block();
           test_pink_reference_matches_chain();

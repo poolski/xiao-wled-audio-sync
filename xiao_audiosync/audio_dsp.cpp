@@ -244,7 +244,7 @@ void AudioDsp::fft_and_bands() {
     for (int b = 0; b < kBands; b++) {
       float sum = 0;
       for (int i = r[b].from; i <= r[b].to; i++) sum += mag_[i] * curve_[i];
-      fftCalc_[b] = sum * 0.0625f * r[b].factor;
+      fftCalc_[b] = sum * 0.0625f / float(r[b].to - r[b].from + 1) * r[b].factor;  // fftAddAvg()
       bandEnergy_[b] = fftCalc_[b];
       bandSum_[b] += fftCalc_[b];
     }

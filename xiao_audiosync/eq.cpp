@@ -15,8 +15,8 @@ constexpr BandRange kBandRanges[kBands] = {
     {70, 86, 1.0f},   {86, 104, 1.0f},  {104, 165, 0.88f}, {165, 215, 0.70f},
 };
 
-constexpr float kPinkReferenceDb[kBands] = {-5.39f, -4.62f, -1.21f, -2.43f, -1.52f, -2.91f, 0.65f, 0.60f,
-                                            -0.31f, 2.16f,  1.62f,  1.61f,  1.37f,  0.99f,  7.76f, 1.62f};
+constexpr float kPinkReferenceDb[kBands] = {7.08f, 7.85f, 7.73f, 6.52f, 4.93f, 3.54f, 2.23f, 1.03f,
+                                            0.10f, -0.93f, -2.17f, -3.42f, -4.75f, -6.10f, -9.60f, -14.04f};
 constexpr float kClipLevel = 32000.0f;
 
 struct Biquad {
