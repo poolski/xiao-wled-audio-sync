@@ -11,8 +11,8 @@ static bool same(const Settings& a, const Settings& b) {
   for (int i = 0; i < kEqFilters; i++)
     eq = eq && a.eq[i].enabled == b.eq[i].enabled && a.eq[i].type == b.eq[i].type &&
          a.eq[i].freqHz == b.eq[i].freqHz && a.eq[i].gainDb == b.eq[i].gainDb && a.eq[i].q == b.eq[i].q;
-  for (int i = 0; i < kBands; i++) eq = eq && a.bandCalDb[i] == b.bandCalDb[i] && a.barTrimDb[i] == b.barTrimDb[i];
-  return eq;
+  for (int i = 0; i < kBands; i++) eq = eq && a.bandCalDb[i] == b.bandCalDb[i] && a.barTrimDb[i] == b.barTrimDb[i] && a.noiseFloor[i] == b.noiseFloor[i];
+  return eq && a.noiseLevel == b.noiseLevel;
 }
 
 static Settings changed() {
@@ -28,6 +28,8 @@ static Settings changed() {
   s.eq[2] = EqFilter{true, FilterType::Peaking, 1500.0f, 4.5f, 1.4f};
   s.bandCalDb[9] = -6.1f;
   s.barTrimDb[14] = -9.5f;
+  s.noiseFloor[3] = 1.25f;
+  s.noiseLevel = 4.5f;
   return s;
 }
 
@@ -44,6 +46,8 @@ static void test_defaults() {
   for (int i = 0; i < kEqFilters; i++) CHECK(s.eq[i].gainDb == 0.0f);
   for (int i = 0; i < kBands; i++) CHECK(s.bandCalDb[i] == 0.0f);
   for (int i = 0; i < kBands; i++) CHECK(s.barTrimDb[i] == 0.0f);
+  for (int i = 0; i < kBands; i++) CHECK(s.noiseFloor[i] == 0.0f);
+  CHECK(s.noiseLevel == 0.0f);
 }
 
 static void test_round_trip() {
@@ -107,6 +111,14 @@ static void test_trim_is_clamped_and_partial_arrays_keep_the_rest() {
   CHECK(b.barTrimDb[14] == -9.5f);
 }
 
+static void test_noise_values_are_not_negative() {
+  Settings b = default_settings();
+  CHECK(settings_from_json(R"({"noise":[-1,2.5],"noiseLevel":-3})", b));
+  CHECK(b.noiseFloor[0] == 0.0f);
+  CHECK(b.noiseFloor[1] == 2.5f);
+  CHECK(b.noiseLevel == 0.0f);
+}
+
 static void test_wifi_request_sets_credentials() {
   Settings s = changed();
   CHECK(apply_wifi_request(R"({"ssid":"friend-net","password":"12345678"})", s));
@@ -143,4 +155,4 @@ TEST_MAIN(test_wifi_request_sets_credentials(); test_wifi_request_empty_password
           test_wifi_request_empty_password_new_ssid_is_open_network(); test_wifi_request_rejects_bad_input();
           test_defaults(); test_round_trip(); test_password_hidden_and_kept(); test_garbage_leaves_settings_unchanged();
           test_missing_keys_keep_values(); test_out_of_range_values_are_clamped(); test_unknown_filter_type_is_ignored();
-          test_trim_is_clamped_and_partial_arrays_keep_the_rest();)
+          test_trim_is_clamped_and_partial_arrays_keep_the_rest(); test_noise_values_are_not_negative();)

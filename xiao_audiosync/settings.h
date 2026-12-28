@@ -17,6 +17,8 @@ struct Settings {
   EqFilter eq[kEqFilters];
   float bandCalDb[kBands];
   float barTrimDb[kBands];  // applied to the sent 0..255 bars, before their limit
+  float noiseFloor[kBands];  // band energies measured in silence (AudioDsp::noise_measurements); 0: not measured
+  float noiseLevel = 0;      // peak smoothed level in silence, for a squelch suggestion
 };
 
 Settings default_settings();

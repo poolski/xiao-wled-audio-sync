@@ -42,6 +42,7 @@ Settings default_settings() {
   s.eq[4] = EqFilter{true, FilterType::HighShelf, 6000.0f, 0.0f, 0.707f};
   std::fill(s.bandCalDb, s.bandCalDb + kBands, 0.0f);
   std::fill(s.barTrimDb, s.barTrimDb + kBands, 0.0f);
+  std::fill(s.noiseFloor, s.noiseFloor + kBands, 0.0f);
   return s;
 }
 
@@ -70,6 +71,9 @@ std::string settings_to_json(const Settings& s, bool includePassword) {
   for (float v : s.bandCalDb) cal.add(v);
   JsonArray trim = doc["trim"].to<JsonArray>();
   for (float v : s.barTrimDb) trim.add(v);
+  JsonArray noise = doc["noise"].to<JsonArray>();
+  for (float v : s.noiseFloor) noise.add(v);
+  doc["noiseLevel"] = s.noiseLevel;
   std::string out;
   serializeJson(doc, out);
   return out;
@@ -123,6 +127,14 @@ bool settings_from_json(const std::string& json, Settings& inOut) {
       read_clamped(v, s.barTrimDb[i++], -24, 12);
     }
   }
+  if (doc["noise"].is<JsonArrayConst>()) {
+    int i = 0;
+    for (JsonVariantConst v : doc["noise"].as<JsonArrayConst>()) {
+      if (i >= kBands) break;
+      read_clamped(v, s.noiseFloor[i++], 0, 1e7);
+    }
+  }
+  read_clamped(doc["noiseLevel"], s.noiseLevel, 0, 32768);
 
   inOut = s;
   return true;
