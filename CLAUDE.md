@@ -108,7 +108,7 @@ no Wi-Fi block, no passwords), `POST /api/settings/import` (same rules as POST s
 status `receiving|no_packets|not_receive|no_audioreactive|unreachable`), `POST /api/receivers/scan`.
 WebSocket `/ws`: text JSON `{b[16] bars, e[16] band energies, v volume, p peak, f major peak}`.
 
-Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{squelch,gain,agc,inputLevel,riseMs,fallMs,scale}`,
+Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{squelch,gain,agc,inputLevel,riseMs,fallMs,scale,balance,balanceS}`,
 `response` (derived on GET; on POST a preset name calm/normal/lively applied before explicit `audio` keys),
 `sending` (false = pause),
 `eq[5]{on,type,freq,gain,q}`, `cal[16]` (dB), `trim[16]` (dB, -24..12), `noise[16]`, `noiseLevel`.
@@ -119,6 +119,13 @@ Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{sq
   WLED's fixed 0.25/0.83 factors, and a test pins today's bars. Scaling modes 0-3 are ported from WLED
   (`FFT_DOWNSCALE` only when mode > 0). Presets: calm (log, 50, 500), normal (sqrt, 17, 125), lively
   (linear, 10, 60), in `settings.cpp` and `index.html`.
+- **Adaptive balance** (`audio.balance` 0-100 %, default 0 = WLED; `balanceS` 5-60 s). Music falls off
+  faster than the pink calibration target, so the top bands rarely fired (measured -8..-12 dB vs pink).
+  Each band follows its own level (only while the noise gate is open) and gets the gain that brings its
+  bar to the mean bar of all bands (inverse of `scale_band`, so it depends on the scaling mode), raised to
+  the strength, limited to +-12 dB, no lift for bands 18-30 dB below the mean. Gains are recomputed every
+  4th block (slow math without an FPU): dsp max rose to 12-18 ms. Trims cannot do this (they act after the
+  scaling threshold). Beat-based windows were rejected for now.
 - **OTA rollback.** The firmware overrides `verifyRollbackLater()` and marks a new image valid after 60 s
   with audio running, or before a restart requested by the web UI. A crash or power cut earlier boots the
   previous image.
