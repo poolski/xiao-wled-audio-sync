@@ -111,8 +111,6 @@
         <div class="row" id="squelchhint" hidden><span class="dim" id="squelchtext"></span><button id="squelchuse" class="secondary" type="button">Use</button></div>
         <label class="ctl">Input level <input type="range" id="inputLevel" min="0" max="255"><output></output></label>
         <div class="meter"><span>Volume <span class="vol">0</span><span class="peak"></span></span><span>Loudest frequency <span class="major">–</span> Hz</span></div>
-        <canvas id="spec2" class="spec" height="170"></canvas>
-        <p class="caption">Grey: the sound at the microphone. Cyan: the sound after calibration and equalizer. Thin lines: the edges of the 16 WLED bands.</p>
       </div>
       <div class="help">
         <h3>What this step does</h3>
@@ -167,9 +165,8 @@
         <canvas id="curve" height="190"></canvas>
         <p class="caption">Blue: equalizer. Orange: calibration. White: total. 20 Hz to 11 kHz, ±12 dB.</p>
         <div id="eqrows"></div>
-        <canvas id="spec4" class="spec" height="150"></canvas>
         <canvas id="dev4" class="dev" height="110"></canvas>
-        <p class="caption">Top: spectrum. Bottom: difference from pink noise (use it while pink noise plays).</p>
+        <p class="caption">Difference from pink noise (use it while pink noise plays).</p>
       </div>
       <div class="help">
         <h3>What this step does</h3>
@@ -383,7 +380,7 @@ function calDbAt(freq) {
   return n ? sum / n : 0;
 }
 
-// Log frequency axis, 20 Hz .. 11 kHz, shared by the EQ graph and the spectrum.
+// Log frequency axis, 20 Hz .. 11 kHz, for the EQ graph.
 const F_MIN = 20, F_MAX = 11000;
 const fToX = (f, w) => w * Math.log(f / F_MIN) / Math.log(F_MAX / F_MIN);
 const xToF = (x, w) => F_MIN * Math.pow(F_MAX / F_MIN, x / w);
@@ -584,52 +581,6 @@ function drawCalCorrection() {
   });
 }
 
-// ---- spectrum ----
-const NBINS = 256;
-const specRaw = new Float32Array(NBINS), specCorr = new Float32Array(NBINS);
-let specTop = 60;  // dB at the top of the chart; follows the loudest bin, falls slowly
-const SPEC_RANGE = 70;
-
-function onSpectrum(buf) {
-  const a = new Uint8Array(buf);
-  if (a.length !== 2 * NBINS) return;
-  let max = 0;
-  for (let i = 1; i < NBINS; i++) {
-    specRaw[i] += 0.5 * (a[i] / 2 - specRaw[i]);
-    specCorr[i] += 0.5 * (a[NBINS + i] / 2 - specCorr[i]);
-    max = Math.max(max, specRaw[i], specCorr[i]);
-  }
-  specTop = Math.max(Math.ceil((max + 3) / 10) * 10, specTop - 0.2);
-  drawSpectrum();
-}
-
-function drawSpectrum() {
-  if (!info) return;
-  const fs = info.sampleRate;
-  for (const c of $$("canvas.spec")) {
-    if (!visible(c)) continue;
-    const { g, w, h } = fitCanvas(c);
-    const x = (f) => fToX(f, w), y = (db) => (h - 14) * (specTop - db) / SPEC_RANGE;
-    g.clearRect(0, 0, w, h);
-    g.font = "11px system-ui"; g.lineWidth = 1;
-    g.strokeStyle = "#1e2a30";
-    for (const [from] of info.bandBins.slice(1)) { const bx = x(from * fs / 512); g.beginPath(); g.moveTo(bx, 0); g.lineTo(bx, h - 14); g.stroke(); }
-    g.strokeStyle = "#333"; g.fillStyle = "#777";
-    freqLabels(g, x, w, h);
-    for (let db = Math.floor(specTop / 10) * 10; db > specTop - SPEC_RANGE; db -= 10) { g.beginPath(); g.moveTo(0, y(db)); g.lineTo(w, y(db)); g.stroke(); g.fillText(db + " dB", 2, y(db) + 11); }
-    const line = (arr, color) => {
-      g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
-      for (let i = 1; i < NBINS; i++) {
-        const px = x(i * fs / 512), py = Math.min(h - 14, y(arr[i]));
-        i > 1 ? g.lineTo(px, py) : g.moveTo(px, py);
-      }
-      g.stroke();
-    };
-    line(specRaw, "#888");
-    line(specCorr, "#0dd");
-  }
-}
-
 // ---- bar trims ----
 const TRIM_MIN = -24, TRIM_MAX = 12;
 const trimY = (db, h) => 10 + (h - 20) * (TRIM_MAX - db) / (TRIM_MAX - TRIM_MIN);
@@ -679,9 +630,7 @@ $("trimreset").addEventListener("click", () => { model.trim.fill(0); trimChanged
 
 function connectLive() {
   const ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.binaryType = "arraybuffer";
   ws.onmessage = (ev) => {
-    if (ev.data instanceof ArrayBuffer) { onSpectrum(ev.data); return; }
     const m = JSON.parse(ev.data);
     lastBands = m.b;
     m.e.forEach((e, i) => { energyAvg[i] += AVG_ALPHA * (e - energyAvg[i]); });
@@ -857,7 +806,7 @@ $("wifi-form").onsubmit = async (ev) => {
   }
 };
 
-function redrawAll() { drawCurve(); drawBars(); drawDeviation(); drawTrim(); drawSpectrum(); drawCalCorrection(); }
+function redrawAll() { drawCurve(); drawBars(); drawDeviation(); drawTrim(); drawCalCorrection(); }
 for (const d of $$("details")) d.addEventListener("toggle", redrawAll);
 window.addEventListener("resize", redrawAll);
 
