@@ -1,15 +1,15 @@
-// Xiao Audio Sync enclosure: base, lid and fit-test coupon for the XIAO ESP32-C5 and the INMP441 breakout.
+// Xiao Audio Sync enclosure: base, front panel and lid for the XIAO ESP32-C5 and the INMP441 breakout.
 // Render one part with: openscad -o out.stl -D 'part="base"' xiao_audio_sync_case.scad
-// Parts: coupon, base, lid, assembly. Checks (must render empty): check_coupon, check_mic, check_xiao,
-// check_usb, check_cable, check_lid.
-part = "assembly";  // [coupon, base, lid, assembly]
+// Parts: base, panel, lid, assembly. Checks (must render empty with press=-0.05): check_panel, check_mic,
+// check_xiao, check_usb, check_cable, check_lid. The panel is small: reprint it to tune `press`.
+part = "assembly";  // [base, panel, lid, assembly]
 show_boards = true; // board models in the assembly; turn off before exporting (STL/3MF)
 
 $fn = 64;
 eps = 0.01;
 
 // ---- print fit ----
-press = 0.15;      // pin oversize for the interference fit in the mic notches; tune with the coupon
+press = 0.15;      // pin oversize for the interference fit in the mic notches; tune by reprinting the panel
 clear = 0.3;       // clearance around the XIAO and between the lid lip and the walls
 
 // ---- case ----
@@ -106,15 +106,6 @@ module mic_opening(t = wall) {
   translate([0, 0, -t - eps]) cylinder(d1 = mic_hole_d + 2 * mic_hole_chamfer, d2 = mic_hole_d, h = mic_hole_chamfer + eps);
 }
 
-// ---- fit-test coupon: a piece of the front wall with the pins and the opening ----
-module coupon() {
-  difference() {
-    translate([-12, -12, -wall]) cube([24, 24, wall]);
-    mic_opening();
-  }
-  mic_pins();
-}
-
 // ---- layout (x: rear wall with USB-C -> front wall with mic; y: width; z: up) ----
 rib_h = 2;                 // XIAO above the floor: room for solder joints underneath
 usb_gap = 0.2;             // receptacle face to the inner face of the rear wall
@@ -127,7 +118,14 @@ in_l = xiao_x0 + xiao_l + mic_gap;
 lip_h = 1.5;
 mic_cz = 9;                                // mic centre above the floor (inside)
 in_h = 19.5;
-out = [in_l + 2 * wall, in_w + 2 * wall, floor_t + in_h];
+// removable front panel: slides down into grooves behind 1 mm front lips; the lid holds it down
+panel_t = 2;
+front_lip = 2;         // thick enough after the rounded corners (see the lip assert)
+groove = 1;            // into each side wall
+floor_groove = 0.8;
+panel_clear = 0.2;
+panel_x = wall + in_l; // back face of the panel = the inner front face
+out = [in_l + wall + panel_t + front_lip, in_w + 2 * wall, floor_t + in_h];
 
 usb_cut = [12, 7];
 usb_cy = wall + in_w / 2;
@@ -136,7 +134,8 @@ ant_slot_w = 2;
 ant_slot_y = usb_cy + usb_cut[0] / 2 + 1.6;  // centre, between the USB-C cutout and the corner boss
 ant_slot_bottom = floor_t + 4.3;  // lowest point of the slot; checked against the U.FL cable height
 
-boss_xy = [for (x = [boss_c, out[0] - boss_c], y = [boss_c, out[1] - boss_c]) [x, y]];
+// front bosses stand behind the panel groove
+boss_xy = [for (x = [boss_c, panel_x - panel_clear - boss_d / 2 - 0.1], y = [boss_c, out[1] - boss_c]) [x, y]];
 
 module mic_place() {
   translate([wall + in_l, wall + in_w / 2, floor_t + mic_cz]) rotate([0, -90, 0]) rotate([0, 0, 90]) children();
@@ -178,10 +177,12 @@ module base() {
         for (b = boss_xy) translate([b[0], b[1], 0]) cylinder(d = boss_d, h = out[2]);
       }
       xiao_supports();
-      mic_place() mic_pins();
     }
     for (b = boss_xy) translate([b[0], b[1], out[2] - insert_depth]) cylinder(d = insert_d, h = insert_depth + eps);
-    mic_place() mic_opening(wall);
+    // panel groove, and the opening in front of the panel between the lips
+    translate([panel_x - panel_clear, wall - groove - panel_clear, floor_t - floor_groove - panel_clear])
+      cube([panel_t + 2 * panel_clear, in_w + 2 * (groove + panel_clear), out[2]]);
+    translate([panel_x, wall, floor_t]) cube([panel_t + front_lip + eps, in_w, out[2]]);
     // USB-C cutout in the rear wall
     translate([-eps, usb_cy - usb_cut[0] / 2, usb_cz - usb_cut[1] / 2]) cube([wall + 2 * eps, usb_cut[0], usb_cut[1]]);
     // antenna cable slot, open at the top edge
@@ -189,6 +190,21 @@ module base() {
       cube([wall + 2 * eps, ant_slot_w, out[2]]);
     translate([-eps, ant_slot_y, ant_slot_bottom + ant_slot_w / 2]) rotate([0, 90, 0]) cylinder(d = ant_slot_w, h = wall + 2 * eps);
   }
+}
+
+// Front panel in its place in the case, with the mic pins and the opening.
+module panel() {
+  difference() {
+    translate([panel_x, wall - groove, floor_t - floor_groove])
+      cube([panel_t, in_w + 2 * groove, out[2] - panel_clear - (floor_t - floor_groove)]);
+    mic_place() mic_opening(panel_t);
+  }
+  mic_place() mic_pins();
+}
+
+// Outside face down, pins up.
+module panel_print() {
+  translate([0, 0, panel_x + panel_t]) rotate([0, 90, 0]) panel();
 }
 
 // ---- lid: z = 0 is the top of the base walls; plate above, lip and posts below ----
@@ -237,6 +253,9 @@ assert(abs(pin_spacing - mic_d) < 0.01);
 assert(mic_hole_d == 5);
 
 assert(mic_gap >= 10, "room for the mic wires");
+// The front lips hold the panel; the rounded corners thin them where the panel edge sits (y = wall - groove).
+lip_at_edge = front_lip - panel_clear - (corner_r - sqrt(corner_r * corner_r - pow(corner_r - (wall - groove), 2)));
+assert(lip_at_edge >= 1, str("front lip too thin at the panel edge: ", lip_at_edge));
 assert(mic_cz - mic_d / 2 >= 1, "mic board clears the floor");
 assert(mic_cz + mic_d / 2 <= in_h - 1, "mic board clears the lid");
 assert(ant_slot_y - ant_slot_w / 2 - (usb_cy + usb_cut[0] / 2) >= 0.6, "material between the antenna slot and the USB-C cutout");
@@ -246,28 +265,25 @@ assert(ant_slot_bottom <= floor_t + rib_h + xiao_pcb_t + ufl_h - cable_d, "anten
 for (q = post_xy) assert(abs(q[1]) + post_d / 2 <= xiao_w / 2 - edge_pads, "lid posts stay off the edge pads");
 assert(lid_hole_xy == boss_xy, "lid holes on the boss centres");
 
-// Printed standing, so that the pins print horizontally with the 12 o'clock pin on top, as on the base.
-if (part == "coupon") {
-  translate([0, 0, 12]) rotate([0, -90, 0]) rotate([0, 0, 90]) coupon();
-  translate([-10, -12, 0]) cube([22, 24, 2]);
-}
-if (part == "check_lid") intersection() {
-  translate([0, 0, eps]) lid_placed();
-  union() { base(); xiao_place() xiao_board(); mic_place() translate([0, 0, eps]) mic_board(); antenna_cable(); }
-}
+if (part == "panel") panel_print();
 if (part == "base") base();
 if (part == "lid") translate([0, 0, lid_t]) rotate([180, 0, 0]) lid();  // outside face down for printing
 if (part == "assembly") {
   base();
+  color("lightgrey") panel();
   %translate([0, 0, 10]) lid_placed();
   if (show_boards) {
     color("darkgreen") xiao_place() xiao_board();
     color("royalblue") mic_place() translate([0, 0, eps]) mic_board();
   }
 }
-if (part == "check_mic") intersection() { base(); mic_place() translate([0, 0, eps]) mic_board(); }
+// Boards lie on surfaces; lift them by eps so that touching faces do not count as overlap.
+if (part == "check_panel") intersection() { base(); panel(); }
+if (part == "check_mic") intersection() { union() { base(); panel(); } mic_place() translate([0, 0, eps]) mic_board(); }
+if (part == "check_lid") intersection() {
+  translate([0, 0, eps]) lid_placed();
+  union() { base(); panel(); xiao_place() xiao_board(); mic_place() translate([0, 0, eps]) mic_board(); antenna_cable(); }
+}
 if (part == "check_cable") intersection() { base(); antenna_cable(); }
 if (part == "check_usb") intersection() { base(); usb_plug(); }
 if (part == "check_xiao") intersection() { base(); xiao_place() translate([0, 0, eps]) xiao_board(); }
-// The board lies on the wall face; lift it by eps so that touching faces do not count as overlap.
-if (part == "check_coupon") intersection() { coupon(); translate([0, 0, eps]) mic_board(); }
