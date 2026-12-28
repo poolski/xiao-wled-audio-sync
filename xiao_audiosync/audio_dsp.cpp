@@ -80,6 +80,7 @@ void fft(float* re, float* im, int n) {
 
 AudioDsp::AudioDsp() {
   for (int i = 0; i < kBins; i++) curve_[i] = 1.0f;
+  for (int i = 0; i < kBands; i++) barTrim_[i] = 1.0f;
   // esp-dsp dsps_wind_flat_top_f32
   const float lenMult = 1.0f / (kBlock - 1);
   for (int i = 0; i < kBlock; i++) {
@@ -98,6 +99,19 @@ void AudioDsp::set_params(const Params& p) {
 void AudioDsp::set_eq_curve(const float curve[kBins]) {
   std::lock_guard<std::mutex> lock(mutex_);
   std::memcpy(curve_, curve, sizeof(curve_));
+}
+
+void AudioDsp::set_bar_trim_db(const float trimDb[kBands]) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (int i = 0; i < kBands; i++) barTrim_[i] = std::pow(10.0f, trimDb[i] / 20.0f);
+}
+
+void AudioDsp::spectrum(float raw[kBins], float corrected[kBins]) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (int i = 0; i < kBins; i++) {
+    raw[i] = mag_[i];
+    corrected[i] = mag_[i] * curve_[i];
+  }
 }
 
 AudioDsp::Output AudioDsp::output() {
@@ -288,6 +302,7 @@ void AudioDsp::post_process(bool noiseGateOpen) {
       if (postGain < 1.0f) postGain = ((postGain - 1.0f) * 0.8f) + 1.0f;
       result *= postGain;
     }
+    result *= barTrim_[i];
     fftResult_[i] = (uint8_t)std::clamp((int)result, 0, 255);
   }
 }

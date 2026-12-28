@@ -159,7 +159,56 @@ static void test_current_band_energies_follow_last_block() {
   CHECK(e[7] < 1.0f);
 }
 
-TEST_MAIN(test_current_band_energies_follow_last_block();
+static void test_bar_trim_scales_bars() {
+  AudioDsp flat, trimmed;
+  AudioDsp::Params quiet;
+  quiet.agcMode = 0;
+  quiet.gain = 1;
+  flat.set_params(quiet);
+  trimmed.set_params(quiet);
+  float trim[kBands] = {};
+  trim[7] = -6.0206f;  // half
+  trimmed.set_bar_trim_db(trim);
+  feed_sine(flat, 1000.0f, 100.0f, 100);
+  feed_sine(trimmed, 1000.0f, 100.0f, 100);
+  AudioDsp::Output a = flat.output(), b = trimmed.output();
+  CHECK(a.bands[7] > 20 && a.bands[7] < 240);
+  CHECK_NEAR(b.bands[7], a.bands[7] / 2.0, 1.0);
+  CHECK(b.bands[6] == a.bands[6]);
+}
+
+static void test_bar_trim_applies_before_the_255_limit() {
+  AudioDsp flat, trimmed;
+  float trim[kBands] = {};
+  trim[7] = -12.0f;
+  trimmed.set_bar_trim_db(trim);
+  feed_sine(flat, 1000.0f, 16000.0f, 100);
+  feed_sine(trimmed, 1000.0f, 16000.0f, 100);
+  AudioDsp::Output a = flat.output(), b = trimmed.output();
+  CHECK(a.bands[7] == 255);
+  CHECK(b.bands[7] > 64);  // a value clipped first and trimmed after would give 63
+  CHECK(b.bands[7] < 255);
+}
+
+static void test_spectrum_shows_raw_and_corrected_bins() {
+  AudioDsp dsp;
+  float curve[kBins];
+  for (int i = 0; i < kBins; i++) curve[i] = (i >= 19 && i <= 26) ? 4.0f : 1.0f;
+  dsp.set_eq_curve(curve);
+  feed_sine(dsp, 1000.0f, 3276.8f, 20);
+  float raw[kBins], corr[kBins];
+  dsp.spectrum(raw, corr);
+  int best = 1;
+  for (int i = 2; i < kBins; i++)
+    if (raw[i] > raw[best]) best = i;
+  CHECK(best == 23);  // 1000 Hz / 43.07 Hz per bin
+  CHECK_NEAR(corr[best] / raw[best], 4.0, 1e-3);
+  CHECK_NEAR(corr[100], raw[100], 1e-6);
+}
+
+TEST_MAIN(test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
+          test_spectrum_shows_raw_and_corrected_bins();
+          test_current_band_energies_follow_last_block();
           test_pink_reference_matches_chain();
           test_1khz_sine_peaks_in_band_7(); test_silence_gives_zero_output();
           test_eq_boost_raises_band_but_not_peak_data(); test_band_energies_follow_signal();

@@ -33,6 +33,8 @@ class AudioDsp {
 
   void set_params(const Params& p);
   void set_eq_curve(const float curve[kBins]);
+  // Per-band gain on the sent 0..255 bars, applied before their limit.
+  void set_bar_trim_db(const float trimDb[kBands]);
 
   // samples: I2S 32-bit value / 65536 (16-bit range, fractional bits kept, as WLED's I2SSource).
   void process_block(const float* samples, size_t n);
@@ -47,6 +49,8 @@ class AudioDsp {
   // Linear band energies of the last block (same point in the chain as band_energy_averages).
   void band_energies(float out[kBands]) const;
   float input_peak() const;
+  // FFT magnitudes of the last block: as measured, and with the EQ curve applied.
+  void spectrum(float raw[kBins], float corrected[kBins]) const;
   void reset_band_averages();
 
  private:
@@ -59,12 +63,13 @@ class AudioDsp {
   mutable std::mutex mutex_;
   Params params_;
   float curve_[kBins];
+  float barTrim_[kBands];
 
   float window_[kBlock];
   float buf_[kBlock];
   float re_[kBlock];
   float im_[kBlock];
-  float mag_[kBins];
+  float mag_[kBins] = {};
 
   // runMicFilter state
   float lastVals_[2] = {0, 0};
