@@ -74,6 +74,16 @@ static void reference_energies(float level, float out[kBands]) {
   for (int b = 0; b < kBands; b++) out[b] = level * std::pow(10.0f, pink_reference_db()[b] / 20.0f);
 }
 
+// Band energies are bin means (WLED fftAddAvg); "too quiet" means a band's bin sum is below 1.
+static void test_quiet_check_uses_band_sum() {
+  float measured[kBands], out[kBands];
+  reference_energies(500.0f, measured);
+  measured[14] = 0.5f;  // 62 bins: sum 31, enough signal
+  CHECK(compute_calibration(measured, 5000.0f, out) == CalResult::Ok);
+  measured[14] = 0.01f;  // sum 0.62
+  CHECK(compute_calibration(measured, 5000.0f, out) == CalResult::TooQuiet);
+}
+
 static void test_calibration_of_ideal_pink_is_zero() {
   float measured[kBands], out[kBands];
   reference_energies(500.0f, measured);
@@ -101,7 +111,7 @@ static void test_calibration_clamps_to_12_db() {
 static void test_calibration_refuses_silence() {
   float measured[kBands], out[kBands];
   reference_energies(500.0f, measured);
-  measured[3] = 0.5f;
+  measured[3] = 0.2f;  // 3 bins: sum 0.6
   CHECK(compute_calibration(measured, 5000.0f, out) == CalResult::TooQuiet);
 }
 
@@ -111,7 +121,7 @@ static void test_calibration_refuses_clipping() {
   CHECK(compute_calibration(measured, 32000.0f, out) == CalResult::Clipping);
 }
 
-TEST_MAIN(test_band_ranges_match_wled_22050_mapping(); test_peaking_filter_magnitude(); test_low_shelf_magnitude();
+TEST_MAIN(test_quiet_check_uses_band_sum(); test_band_ranges_match_wled_22050_mapping(); test_peaking_filter_magnitude(); test_low_shelf_magnitude();
           test_high_shelf_magnitude(); test_disabled_filters_give_flat_curve(); test_enabled_filter_shapes_curve();
           test_calibration_gain_is_linear(); test_calibration_of_ideal_pink_is_zero();
           test_calibration_corrects_shape_difference();

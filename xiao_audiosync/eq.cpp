@@ -80,7 +80,8 @@ CalResult compute_calibration(const float measuredBandEnergy[kBands], float inpu
   float db[kBands];
   float mean = 0.0f;
   for (int b = 0; b < kBands; b++) {
-    if (measuredBandEnergy[b] < 1.0f) return CalResult::TooQuiet;
+    const int bins = kBandRanges[b].to - kBandRanges[b].from + 1;
+    if (measuredBandEnergy[b] * bins < 1.0f) return CalResult::TooQuiet;  // band energies are bin means
     db[b] = 20.0f * std::log10(measuredBandEnergy[b]);
     mean += db[b] / kBands;
   }
