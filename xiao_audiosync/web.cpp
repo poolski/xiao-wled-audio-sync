@@ -178,6 +178,7 @@ void handle_cal_status(AsyncWebServerRequest* req) {
   doc["state"] = cal_state_name(c.state);
   doc["progress"] = c.progress;
   doc["message"] = c.message;
+  doc["mode"] = c.mode == Calibrator::Mode::Silence ? "silence" : "pink";
   send_json(req, 200, doc);
 }
 
@@ -221,8 +222,12 @@ void web_begin() {
   server.on("/api/settings", HTTP_GET, handle_get_settings);
   on_json_post("/api/settings", handle_post_settings);
   server.on("/api/calibrate", HTTP_GET, handle_cal_status);
+  server.on("/api/calibrate/silence", HTTP_POST, [](AsyncWebServerRequest* req) {
+    app_calibration_start(Calibrator::Mode::Silence);
+    handle_cal_status(req);
+  });
   server.on("/api/calibrate/start", HTTP_POST, [](AsyncWebServerRequest* req) {
-    app_calibration_start();
+    app_calibration_start(Calibrator::Mode::Pink);
     handle_cal_status(req);
   });
   server.on("/api/calibrate/reset", HTTP_POST, [](AsyncWebServerRequest* req) {

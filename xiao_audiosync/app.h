@@ -3,6 +3,7 @@
 // loop applies the change (DSP params, EQ curve, sync targets) and saves it to NVS 2 s later.
 #pragma once
 #include <mutex>
+#include <string>
 
 #include "audio_dsp.h"
 #include "calibrator.h"
@@ -15,13 +16,14 @@ Settings& app_settings();
 std::mutex& app_settings_lock();
 void app_settings_changed();
 
-void app_calibration_start();
-void app_calibration_reset();  // cancels a run and clears the stored correction
+void app_calibration_start(Calibrator::Mode mode);
+void app_calibration_reset();  // cancels a run and clears the stored correction and noise floor
 
 struct CalStatus {
   Calibrator::State state;
+  Calibrator::Mode mode;
   float progress;
-  const char* message;
+  std::string message;
 };
 CalStatus app_calibration_status();
 

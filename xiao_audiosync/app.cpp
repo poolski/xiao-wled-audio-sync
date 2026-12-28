@@ -25,7 +25,7 @@ uint32_t changedAtMs = 0;
 
 std::mutex calLock;
 Calibrator calibrator;
-std::atomic<bool> calStartRequest{false};
+std::atomic<int> calStartRequest{0};  // 0: none, 1: pink, 2: silence
 std::atomic<bool> calResetRequest{false};
 
 volatile uint32_t blocks = 0;
@@ -86,13 +86,15 @@ void calibration_loop(uint32_t now) {
     {
       std::lock_guard<std::mutex> g(settingsLock);
       std::fill(settings.bandCalDb, settings.bandCalDb + kBands, 0.0f);
+      std::fill(settings.noiseFloor, settings.noiseFloor + kBands, 0.0f);
+      settings.noiseLevel = 0;
     }
     app_settings_changed();
   }
-  if (calStartRequest.exchange(false)) {
+  if (const int req = calStartRequest.exchange(0)) {
     {
       std::lock_guard<std::mutex> g(calLock);
-      calibrator.start(now);
+      calibrator.start(now, req == 2 ? Calibrator::Mode::Silence : Calibrator::Mode::Pink);
     }
     set_flat_curve();
   }
@@ -105,18 +107,45 @@ void calibration_loop(uint32_t now) {
   if (step == Calibrator::Step::ResetAverages) dsp.reset_band_averages();
   if (step != Calibrator::Step::Finish) return;
 
-  float energy[kBands], cal[kBands];
-  dsp.band_energy_averages(energy);
   const float peak = dsp.input_peak();
-  bool ok;
+  bool silence;
   {
     std::lock_guard<std::mutex> g(calLock);
-    ok = calibrator.finish(energy, peak, cal);
-    Serial.printf("cal: %s (input peak %.0f)\n", calibrator.message(), peak);
+    silence = calibrator.mode() == Calibrator::Mode::Silence;
   }
-  if (ok) {
-    std::lock_guard<std::mutex> g(settingsLock);
-    std::copy(cal, cal + kBands, settings.bandCalDb);
+  if (silence) {
+    float noise[kBands], level = 0;
+    dsp.noise_measurements(noise, &level);
+    bool ok;
+    {
+      std::lock_guard<std::mutex> g(calLock);
+      ok = calibrator.finish_silence(peak);
+      Serial.printf("cal: %s (level peak %.1f, input peak %.0f)\n", calibrator.message(), level, peak);
+    }
+    if (ok) {
+      std::lock_guard<std::mutex> g(settingsLock);
+      std::copy(noise, noise + kBands, settings.noiseFloor);
+      settings.noiseLevel = level;
+    }
+  } else {
+    float energy[kBands], cal[kBands], noise[kBands];
+    dsp.band_energy_averages(energy);
+    bool haveNoise;
+    {
+      std::lock_guard<std::mutex> g(settingsLock);
+      std::copy(settings.noiseFloor, settings.noiseFloor + kBands, noise);
+      haveNoise = std::any_of(noise, noise + kBands, [](float v) { return v > 0; });
+    }
+    bool ok;
+    {
+      std::lock_guard<std::mutex> g(calLock);
+      ok = calibrator.finish(energy, peak, cal, haveNoise ? noise : nullptr);
+      Serial.printf("cal: %s (input peak %.0f)\n", calibrator.message(), peak);
+    }
+    if (ok) {
+      std::lock_guard<std::mutex> g(settingsLock);
+      std::copy(cal, cal + kBands, settings.bandCalDb);
+    }
   }
   app_settings_changed();  // restores the EQ curve, with the new correction if ok
 }
@@ -127,12 +156,12 @@ std::mutex& app_settings_lock() { return settingsLock; }
 
 void app_settings_changed() { changed = true; }
 
-void app_calibration_start() { calStartRequest = true; }
+void app_calibration_start(Calibrator::Mode mode) { calStartRequest = mode == Calibrator::Mode::Silence ? 2 : 1; }
 void app_calibration_reset() { calResetRequest = true; }
 
 CalStatus app_calibration_status() {
   std::lock_guard<std::mutex> g(calLock);
-  return CalStatus{calibrator.state(), calibrator.progress(millis()), calibrator.message()};
+  return CalStatus{calibrator.state(), calibrator.mode(), calibrator.progress(millis()), calibrator.message()};
 }
 
 void app_begin() {

@@ -103,6 +103,7 @@
         <div class="agcnote" id="agc2"></div>
         <label class="ctl">Gain <input type="range" id="gain" min="0" max="255"><output></output></label>
         <label class="ctl">Squelch <input type="range" id="squelch" min="0" max="255"><output></output></label>
+        <div class="row" id="squelchhint" hidden><span class="dim" id="squelchtext"></span><button id="squelchuse" class="secondary" type="button">Use</button></div>
         <label class="ctl">Input level <input type="range" id="inputLevel" min="0" max="255"><output></output></label>
         <div class="meter"><span>Volume <span class="vol">0</span><span class="peak"></span></span><span>Loudest frequency <span class="major">–</span> Hz</span></div>
         <canvas id="spec2" class="spec" height="170"></canvas>
@@ -114,7 +115,7 @@
         <p>Play music at the usual volume. Do the next steps at the same volume.</p>
         <ul>
           <li><b>Gain</b> sets the sensitivity. Increase it if the bars are low. Decrease it if the bars are always high.</li>
-          <li><b>Squelch</b> sets the noise gate. Sound below this level gives no bars. Increase it until the volume is 0 when no music plays.</li>
+          <li><b>Squelch</b> sets the noise gate. Sound below this level gives no bars. Increase it until the volume is 0 when no music plays. After a silence measurement (step 3), the page shows a recommended value.</li>
           <li><b>Input level</b> sets a second gain after the sound processing.</li>
         </ul>
         <p>AGC (automatic gain control) changes the gain all the time. Keep it off while you adjust. You turn it on again in step 6.</p>
@@ -127,7 +128,8 @@
     <summary><span class="num">3</span><h2>Calibrate with pink noise</h2><span class="sum" id="sum3"></span></summary>
     <div class="body">
       <div>
-        <div class="row"><button id="calstart" type="button">Calibrate (10 s)</button><button id="calreset" class="secondary" type="button">Remove calibration</button></div>
+        <div class="row"><button id="calsilence" class="secondary" type="button">1. Measure silence (5 s)</button><button id="calstart" type="button">2. Calibrate with pink noise (10 s)</button><button id="calreset" class="secondary" type="button">Remove calibration</button></div>
+        <p id="noisestate" class="caption"></p>
         <div class="progress"><div id="calbar"></div></div>
         <p id="calmsg" class="msg"></p>
         <p class="caption">Difference from ideal pink noise, now, for each WLED band. Green: within ±3 dB.</p>
@@ -141,10 +143,12 @@
         <p>Calibration measures the microphone, the speaker and the room. Then it corrects them. After calibration, the bars show the music, not the room.</p>
         <ol style="padding-left:18px;margin:0 0 10px">
           <li>Put the microphone where it stays.</li>
+          <li>Stop all sound. Push <b>Measure silence</b>. Keep the room quiet for 5 seconds.</li>
           <li>Play pink noise from the main speaker at a normal volume.</li>
-          <li>Push <b>Calibrate</b>. Keep the room quiet for 10 seconds.</li>
+          <li>Push <b>Calibrate with pink noise</b>. Keep the room quiet for 10 seconds.</li>
           <li>Look at the difference chart. All bands must be green.</li>
         </ol>
+        <p>The silence measurement finds the noise of the room and the microphone. Then the calibration makes sure that the pink noise is at least 10 dB louder than this noise in each band. The silence measurement also gives a squelch value for step 2. It is optional, but recommended.</p>
         <p>Calibration does not change the bar trims. The trims are in step 5.</p>
         <p>Do the calibration again if you move the microphone or the speaker. A red band in the correction chart means that the correction is not sufficient. Move the microphone, then calibrate again.</p>
       </div>
@@ -688,20 +692,44 @@ function connectLive() {
 async function pollCal() {
   const c = await api("/api/calibrate");
   $("calbar").style.width = Math.round(c.progress * 100) + "%";
-  $("calstart").disabled = c.state === "running";
-  if (c.state === "running") { setMsg($("calmsg"), "Measuring. Keep the pink noise on and the room quiet."); setTimeout(pollCal, 500); return; }
+  $("calstart").disabled = $("calsilence").disabled = c.state === "running";
+  if (c.state === "running") {
+    setMsg($("calmsg"), c.mode === "silence" ? "Measuring the room noise. Keep the room quiet." : "Measuring. Keep the pink noise on and the room quiet.");
+    setTimeout(pollCal, 500);
+    return;
+  }
   model = await api("/api/settings");
-  if (c.state === "done" && calJustRan) {
+  if (c.state === "done" && calJustRan && c.mode === "silence") {
+    setMsg($("calmsg"), "The noise floor is measured. Now play pink noise and push Calibrate with pink noise.", "good");
+  } else if (c.state === "done" && calJustRan) {
     setMsg($("calmsg"), "Calibration is complete. Keep the pink noise on and look at the difference chart.", "good");
     $("step4").open = true;
   } else if (c.state === "error") setMsg($("calmsg"), c.message + ".", "bad");
   calJustRan = false;
+  showNoise();
   drawCurve(); drawCalCorrection(); updateSummaries();
 }
 let calJustRan = false;
 $("calstart").onclick = async () => { calJustRan = true; await api("/api/calibrate/start", {}); setTimeout(pollCal, 300); };
+$("calsilence").onclick = async () => { calJustRan = true; await api("/api/calibrate/silence", {}); setTimeout(pollCal, 300); };
+
+// Squelch that gates the measured room noise, with a margin.
+const suggestedSquelch = () => Math.min(255, Math.ceil(model.noiseLevel * 1.2) + 1);
+function showNoise() {
+  const measured = model && model.noise && model.noise.some((v) => v > 0);
+  $("noisestate").textContent = measured
+    ? "Noise floor: measured. The calibration checks that each band is 10 dB above it."
+    : "Noise floor: not measured. The calibration uses a fixed minimum level.";
+  $("squelchhint").hidden = !measured || !(model.noiseLevel > 0);
+  if (measured) $("squelchtext").textContent = `Recommended squelch from the silence measurement: ${suggestedSquelch()}`;
+}
+$("squelchuse").onclick = () => {
+  $("squelch").value = suggestedSquelch();
+  rangeShows[0]();
+  queueSave(audioPart());
+};
 $("calreset").onclick = async () => {
-  if (!confirm("Remove the stored calibration? You must play pink noise again to make a new one.")) return;
+  if (!confirm("Remove the stored calibration and noise floor? You must measure silence and play pink noise again to make a new calibration.")) return;
   await api("/api/calibrate/reset", {});
   setMsg($("calmsg"), "The calibration is removed.");
   setTimeout(pollCal, 300);
@@ -811,7 +839,7 @@ async function init() {
   info = await api("/api/info");
   model = await api("/api/settings");
   if (!Array.isArray(model.trim) || model.trim.length !== BANDS) model.trim = new Array(BANDS).fill(0);
-  loadAudio(); loadEq();
+  loadAudio(); loadEq(); showNoise();
   updateSummaries(); redrawAll();
   connectLive();
   pollCal().catch(() => {});
