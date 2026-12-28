@@ -60,16 +60,51 @@
   .agcnote { padding:8px 10px; border-radius:6px; background:#2a2416; color:#fc6; margin:6px 0; }
   details.adv { background:var(--panel); border-radius:10px; padding:10px 14px; }
   details.adv summary { cursor:pointer; color:var(--dim); }
+  .home { background:var(--panel); border-radius:10px; padding:12px 14px; margin-bottom:14px; }
+  .home .body { padding:0; }
+  .banner { padding:10px 12px; border-radius:6px; background:#3a1616; color:#f88; font-weight:600; margin:0 0 10px; }
+  .switch { display:flex; gap:10px; align-items:center; margin:8px 0; font-weight:600; }
+  .switch input { flex:0; width:22px; height:22px; }
+  details.setup { margin-top:6px; }
+  details.setup > summary { cursor:pointer; color:var(--dim); font-size:16px; padding:8px 2px; }
+  details.step.extra .num { background:none; color:var(--dim); }
+  table.rx { width:100%; border-collapse:collapse; margin:6px 0; }
+  table.rx td, table.rx th { text-align:left; padding:6px 4px; border-bottom:1px solid var(--line); vertical-align:top; }
+  table.rx th { color:var(--dim); font-weight:normal; font-size:13px; }
+  .ok { color:var(--good); } .bad { color:var(--bad); } .warn { color:var(--warn); }
 </style>
 </head>
 <body>
 <main>
   <h1>Xiao Audio Sync</h1>
-  <div class="statusbar">
-    <span>Wi-Fi: <b id="st-wifi">…</b></span>
-    <span>Address: <b id="st-ip">…</b></span>
-    <span>Sync: <b id="st-rate">…</b></span>
-  </div>
+  <section class="home">
+    <div class="banner" id="pausedbanner" hidden>Paused. The sender does not send sound data to the lights.</div>
+    <div class="statusbar">
+      <span>Wi-Fi: <b id="st-wifi">…</b></span>
+      <span>Address: <b id="st-ip">…</b></span>
+      <span>Sync: <b id="st-rate">…</b></span>
+      <span>Lights: <b id="st-rx">…</b></span>
+    </div>
+    <div class="body">
+      <div>
+        <label class="switch"><input type="checkbox" id="sending"> Send sound to the lights</label>
+        <div class="row"><span style="width:7.5em">Response</span>
+          <select id="response"><option value="calm">Calm</option><option value="normal">Normal</option><option value="lively">Lively</option><option value="custom" hidden>Custom</option></select></div>
+        <canvas id="homebars" class="livebars" height="150"></canvas>
+        <div class="meter"><span>Volume <span class="vol">0</span><span class="peak"></span></span><span>Loudest frequency <span class="major">–</span> Hz</span></div>
+      </div>
+      <div class="help">
+        <h3>How to use</h3>
+        <p><b>Send sound to the lights</b>: turn this off to stop the sound reaction. The lights then show their normal effects.</p>
+        <p><b>Response</b> sets how quickly the bars move. <b>Calm</b> moves slowly and smoothly. <b>Lively</b> moves quickly. <b>Normal</b> is the WLED default.</p>
+        <p><b>Lights</b> shows how many WLED controllers get the sound data now.</p>
+        <p>Use <b>Advanced setup</b> below only for the first setup or to correct a problem.</p>
+      </div>
+    </div>
+  </section>
+
+  <details class="setup" id="advsetup">
+  <summary>Advanced setup</summary>
 
   <details class="step" id="step1">
     <summary><span class="num">1</span><h2>Connect to Wi-Fi</h2><span class="sum" id="sum1"></span></summary>
@@ -122,7 +157,6 @@
           <li><b>Input level</b> sets a second gain after the sound processing.</li>
         </ul>
         <p>AGC (automatic gain control) changes the gain all the time. Keep it off while you adjust. You turn it on again in step 6.</p>
-        <p>The chart shows frequencies up to 11 kHz. This is the limit at a sample rate of 22 kHz.</p>
       </div>
     </div>
   </details>
@@ -209,7 +243,7 @@
         <div class="row"><span style="width:7.5em">AGC</span>
           <select id="agc"><option value="0">Off</option><option value="1">Normal</option><option value="2">Vivid</option><option value="3">Lazy</option></select>
           <button id="agcon" type="button">Turn AGC on (Normal)</button></div>
-        <canvas id="bars" height="170"></canvas>
+        <canvas id="bars" class="livebars" height="170"></canvas>
         <div class="meter"><span>Volume <span class="vol">0</span><span class="peak"></span></span><span>Loudest frequency <span class="major">–</span> Hz</span></div>
       </div>
       <div class="help">
@@ -226,11 +260,86 @@
     </div>
   </details>
 
+  <details class="step extra" id="stepresp">
+    <summary><span class="num">•</span><h2>Bar response</h2><span class="sum" id="sumresp"></span></summary>
+    <div class="body">
+      <div>
+        <div class="row"><span style="width:7.5em">Scaling</span>
+          <select id="scale"><option value="0">None</option><option value="1">Logarithmic</option><option value="2">Linear</option><option value="3">Square root (WLED default)</option></select></div>
+        <label class="ctl">Rise time <input type="range" id="riseMs" min="10" max="500" data-unit=" ms"><output></output></label>
+        <label class="ctl">Fall time <input type="range" id="fallMs" min="50" max="2000" step="5" data-unit=" ms"><output></output></label>
+        <canvas id="respbars" class="livebars" height="120"></canvas>
+      </div>
+      <div class="help">
+        <h3>What this section does</h3>
+        <p>These settings control how the bars move. The Response selection at the top sets all three. Change them here for a custom response.</p>
+        <ul>
+          <li><b>Rise time</b>: how quickly a bar goes up. A short time follows the beat closely.</li>
+          <li><b>Fall time</b>: how quickly a bar goes down. A long time makes the lights calmer.</li>
+          <li><b>Scaling</b>: how loudness becomes bar height. Logarithmic makes the bars calmer and more even. Linear gives the largest movement.</li>
+        </ul>
+      </div>
+    </div>
+  </details>
+
+  <details class="step extra" id="steprx">
+    <summary><span class="num">•</span><h2>Lights (WLED controllers)</h2><span class="sum" id="sumrx"></span></summary>
+    <div class="body">
+      <div>
+        <div class="row"><button id="rxscan" class="secondary" type="button">Search again</button><span id="rxage" class="dim"></span></div>
+        <table class="rx"><thead><tr><th>Controller</th><th>Status</th></tr></thead><tbody id="rxlist"></tbody></table>
+      </div>
+      <div class="help">
+        <h3>What this section does</h3>
+        <p>The sender finds the WLED controllers on the network. Every 30 seconds it checks if each controller gets the sound data. It does not change the controllers.</p>
+        <p>A controller that is not on this network, or that does not announce itself, is not in the list. Add its IP address under <b>Network sync</b> to check it.</p>
+      </div>
+    </div>
+  </details>
+
+  <details class="step extra" id="stepfw">
+    <summary><span class="num">•</span><h2>Firmware</h2><span class="sum" id="sumfw"></span></summary>
+    <div class="body">
+      <div>
+        <p>Installed version: <b id="fwversion">…</b></p>
+        <div class="row"><input type="file" id="fwfile" accept=".bin"><button id="fwupload" type="button">Install</button></div>
+        <div class="progress"><div id="fwbar"></div></div>
+        <p id="fwmsg" class="msg"></p>
+      </div>
+      <div class="help">
+        <h3>What this section does</h3>
+        <p>Install a new firmware file (.bin). The sender restarts when the file is installed. This takes approximately 30 seconds. The settings stay.</p>
+        <p>If the new firmware stops in the first minute, the sender starts the previous firmware again.</p>
+      </div>
+    </div>
+  </details>
+
+  <details class="step extra" id="stepbackup">
+    <summary><span class="num">•</span><h2>Backup and reset</h2><span class="sum"></span></summary>
+    <div class="body">
+      <div>
+        <div class="row"><a href="/api/settings/export" download="xiao-audio-sync-settings.json"><button type="button" class="secondary">Download backup</button></a></div>
+        <div class="row"><input type="file" id="restorefile" accept=".json,application/json"><button id="restore" class="secondary" type="button">Restore backup</button></div>
+        <p id="restoremsg" class="msg"></p>
+        <div class="row"><label class="row" style="margin:0"><input type="checkbox" id="keepnet" checked style="flex:0"> Keep the Wi-Fi settings and the device name</label></div>
+        <div class="row"><button id="reset" class="secondary" type="button">Reset all settings</button></div>
+        <p id="resetmsg" class="msg"></p>
+      </div>
+      <div class="help">
+        <h3>What this section does</h3>
+        <p><b>Download backup</b> saves all settings in a file, also the calibration. The file does not contain passwords or Wi-Fi settings.</p>
+        <p><b>Restore backup</b> loads the settings from a backup file. The Wi-Fi settings and the device name do not change.</p>
+        <p><b>Reset all settings</b> sets all settings to their defaults. This removes the calibration. Download a backup first. If you do not keep the Wi-Fi settings, the sender opens the setup network "Xiao Audio Sync" after the restart.</p>
+      </div>
+    </div>
+  </details>
+
   <details class="adv">
-    <summary>Advanced</summary>
+    <summary>Network sync</summary>
     <div class="row"><span style="width:7.5em">Sync port</span><input id="syncPort" type="number" min="1" max="65535"></div>
     <div class="row"><span style="width:7.5em">Unicast to</span><input id="unicast" placeholder="Optional: IP addresses, with commas between them"></div>
     <p class="dim">The sender always sends to the multicast address 239.0.0.1. Add IP addresses only if a controller does not get the multicast data. Port 11988 is the WLED default. On each WLED controller, set the audio sync to Receive, with the same port.</p>
+  </details>
   </details>
 </main>
 <script>
@@ -254,8 +363,8 @@ function setMsg(el, text, kind) {
   el.className = "msg" + (kind ? " " + kind : "");
 }
 
-// Charts are drawn only while their step is open.
-const visible = (el) => { const d = el.closest("details"); return !d || d.open; };
+// Charts are drawn only while they are shown (offsetParent is null inside a closed <details>).
+const visible = (el) => el.offsetParent !== null;
 
 // Keeps the canvas sharp on high-DPI screens; the height attribute in the HTML is the CSS height.
 function fitCanvas(c) {
@@ -282,7 +391,9 @@ function queueSave(part) {
 }
 
 function audioPart() {
-  model.audio = { squelch: +$("squelch").value, gain: +$("gain").value, inputLevel: +$("inputLevel").value, agc: +$("agc").value };
+  model.audio = { squelch: +$("squelch").value, gain: +$("gain").value, inputLevel: +$("inputLevel").value, agc: +$("agc").value,
+                  riseMs: +$("riseMs").value, fallMs: +$("fallMs").value, scale: +$("scale").value };
+  showResponse();
   model.syncPort = +$("syncPort").value;
   model.unicast = $("unicast").value.split(",").map((s) => s.trim()).filter(Boolean);
   return { audio: model.audio, syncPort: model.syncPort, unicast: model.unicast };
@@ -290,7 +401,7 @@ function audioPart() {
 
 function bindRange(id) {
   const el = $(id), out = el.parentElement.querySelector("output");
-  const show = () => { out.textContent = el.value; };
+  const show = () => { out.textContent = el.value + (el.dataset.unit || ""); };
   el.addEventListener("input", () => { show(); queueSave(audioPart()); });
   return show;
 }
@@ -320,10 +431,40 @@ function loadAudio() {
   $("squelch").value = model.audio.squelch; $("gain").value = model.audio.gain;
   $("inputLevel").value = model.audio.inputLevel; $("agc").value = model.audio.agc;
   $("syncPort").value = model.syncPort; $("unicast").value = (model.unicast || []).join(", ");
+  $("riseMs").value = model.audio.riseMs; $("fallMs").value = model.audio.fallMs; $("scale").value = model.audio.scale;
+  $("sending").checked = model.sending !== false;
   for (const show of rangeShows) show();
-  showAgc();
+  showAgc(); showResponse(); showSending();
 }
-const rangeShows = ["squelch", "gain", "inputLevel"].map(bindRange);
+const rangeShows = ["squelch", "gain", "inputLevel", "riseMs", "fallMs"].map(bindRange);
+
+// Same presets as settings.cpp kPresets.
+const PRESETS = { calm: { scale: 1, riseMs: 50, fallMs: 500 }, normal: { scale: 3, riseMs: 17, fallMs: 125 },
+                  lively: { scale: 2, riseMs: 10, fallMs: 60 } };
+const matchResponse = (a) => Object.keys(PRESETS).find((k) =>
+  PRESETS[k].scale === a.scale && PRESETS[k].riseMs === a.riseMs && PRESETS[k].fallMs === a.fallMs) || "custom";
+function showResponse() {
+  const r = matchResponse(model.audio);
+  $("response").querySelector('option[value="custom"]').hidden = r !== "custom";
+  $("response").value = r;
+}
+$("response").addEventListener("change", () => {
+  const p = PRESETS[$("response").value];
+  if (!p) return;
+  $("scale").value = p.scale; $("riseMs").value = p.riseMs; $("fallMs").value = p.fallMs;
+  for (const show of rangeShows) show();
+  queueSave(audioPart());
+});
+$("scale").addEventListener("change", () => queueSave(audioPart()));
+
+function showSending() {
+  $("pausedbanner").hidden = model.sending !== false;
+}
+$("sending").addEventListener("change", () => {
+  model.sending = $("sending").checked;
+  showSending();
+  queueSave({ sending: model.sending });
+});
 $("agc").addEventListener("change", () => { queueSave(audioPart()); showAgc(); });
 for (const id of ["syncPort", "unicast"]) $(id).addEventListener("change", () => queueSave(audioPart()));
 $("agcon").onclick = () => setAgc(1);
@@ -347,6 +488,8 @@ function updateSummaries() {
   const trims = model.trim.filter((v) => v !== 0).length;
   $("sum5").textContent = trims ? `${trims} band${trims > 1 ? "s" : ""} trimmed` : "No trims";
   $("sum6").textContent = `AGC ${AGC_NAMES[model.audio.agc]}`;
+  const r = matchResponse(model.audio);
+  $("sumresp").textContent = r[0].toUpperCase() + r.slice(1);
 }
 
 // ---- EQ ----
@@ -523,16 +666,17 @@ const AVG_ALPHA = 1 - Math.exp(-0.1 / 2);  // 2 s time constant at 10 frames/s
 let lastBands = new Array(BANDS).fill(0);
 
 function drawBars() {
-  const c = $("bars");
-  if (!visible(c)) return;
-  const { g, w, h } = fitCanvas(c);
-  g.clearRect(0, 0, w, h);
-  const bw = w / BANDS;
-  lastBands.forEach((v, i) => {
-    const bh = (h - 2) * v / 255;
-    g.fillStyle = `hsl(${200 - i * 12}, 90%, 55%)`;
-    g.fillRect(i * bw + 2, h - bh, bw - 4, bh);
-  });
+  for (const c of $$("canvas.livebars")) {
+    if (!visible(c)) continue;
+    const { g, w, h } = fitCanvas(c);
+    g.clearRect(0, 0, w, h);
+    const bw = w / BANDS;
+    lastBands.forEach((v, i) => {
+      const bh = (h - 2) * v / 255;
+      g.fillStyle = `hsl(${200 - i * 12}, 90%, 55%)`;
+      g.fillRect(i * bw + 2, h - bh, bw - 4, bh);
+    });
+  }
 }
 
 // Returns the difference of each band from pink noise in dB, or null if too quiet to compare.
@@ -705,9 +849,16 @@ async function refreshStatus() {
     $("st-ip").textContent = s.state === "connected" ? `${s.ip} (http://${s.hostname}.local/)` : (s.ip || "–");
     if (lastPackets !== null) $("st-rate").textContent = `${((s.packets - lastPackets.n) / ((Date.now() - lastPackets.t) / 1000)).toFixed(0)} packets/s`;
     lastPackets = { n: s.packets, t: Date.now() };
+    const rx = s.receivers || { ok: 0, total: 0 };
+    $("st-rx").textContent = rx.total ? `${rx.ok} of ${rx.total} receiving` : "none found";
+    $("st-rx").className = rx.total && rx.ok === rx.total ? "ok" : "warn";
+    $("sumrx").textContent = $("st-rx").textContent;
+    $("fwversion").textContent = s.version;
+    $("sumfw").textContent = s.version;
     if ($("ssid").value === "" && s.ssid && document.activeElement !== $("ssid")) $("ssid").value = s.ssid;
     if (first) $("hostname").value = s.hostname;
-    if (first) { $("step1").open = s.state !== "connected"; $("step2").open = s.state === "connected"; redrawAll(); }
+    if (first && s.state !== "connected") { $("advsetup").open = true; $("step1").open = true; $("st-rx").textContent = "not connected"; }
+    if (first) redrawAll();
     if (pendingSsid && s.state === "connected" && s.ssid === pendingSsid) {
       setMsg($("wifi-msg"), `Connected. The new address is http://${s.ip}/ or http://${s.hostname}.local/. The setup network closes in approximately one minute.`, "good");
       pendingSsid = null;
@@ -804,6 +955,99 @@ $("wifi-form").onsubmit = async (ev) => {
   } finally {
     $("save").disabled = false;
   }
+};
+
+// ---- receivers ----
+const RX_TEXT = {
+  receiving: ["Receiving", "ok", ""],
+  no_packets: ["Set to Receive, but gets no data", "warn",
+               "Check that the controller is on the same network as the sender, and that its sync port is the same as here (Network sync)."],
+  not_receive: ["Not set to Receive", "bad",
+                "In WLED: Config > Usermods > AudioReactive > Sync: set it to Receive, with the port of this sender."],
+  no_audioreactive: ["Audio reactive is off or not installed", "bad",
+                     "In WLED or Home Assistant: turn on Audio reactive for this controller."],
+  unreachable: ["Does not answer", "bad", "Check that the controller has power and is on the network."],
+};
+async function loadReceivers() {
+  try {
+    const r = await api("/api/receivers");
+    $("rxage").textContent = r.ageMs === null ? "Searching…" : `Checked ${Math.round(r.ageMs / 1000)} s ago`;
+    const body = $("rxlist");
+    body.replaceChildren();
+    for (const x of r.list) {
+      const [text, cls, hint] = RX_TEXT[x.status] || [x.status, "warn", ""];
+      const tr = document.createElement("tr");
+      const name = document.createElement("td");
+      name.textContent = x.name;
+      const ip = document.createElement("div"); ip.className = "dim"; ip.textContent = x.ip; name.append(ip);
+      const st = document.createElement("td");
+      const b = document.createElement("b"); b.className = cls; b.textContent = text; st.append(b);
+      if (hint) { const h = document.createElement("div"); h.className = "dim"; h.textContent = hint; st.append(h); }
+      tr.append(name, st);
+      body.append(tr);
+    }
+    if (!r.list.length && r.ageMs !== null) {
+      const tr = document.createElement("tr"); const td = document.createElement("td"); td.colSpan = 2;
+      td.className = "dim"; td.textContent = "No WLED controllers found."; tr.append(td); body.append(tr);
+    }
+  } catch (e) { $("rxage").textContent = "The list is not available: " + e.message; }
+}
+$("rxscan").onclick = async () => {
+  $("rxage").textContent = "Searching…";
+  await api("/api/receivers/scan", {}).catch(() => {});
+  setTimeout(loadReceivers, 6000);
+};
+$("steprx").addEventListener("toggle", () => { if ($("steprx").open) loadReceivers(); });
+setInterval(() => { if (visible($("rxlist"))) loadReceivers(); }, 10000);
+
+// ---- firmware ----
+$("fwupload").onclick = () => {
+  const file = $("fwfile").files[0];
+  if (!file) { setMsg($("fwmsg"), "Select a firmware file (.bin) first.", "bad"); return; }
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/update");
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) $("fwbar").style.width = Math.round(100 * e.loaded / e.total) + "%"; };
+  xhr.onload = () => {
+    $("fwupload").disabled = false;
+    let data = {};
+    try { data = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status === 200) {
+      setMsg($("fwmsg"), "Installed. The sender restarts. This page reloads in 20 seconds.", "good");
+      setTimeout(() => location.reload(), 20000);
+    } else {
+      $("fwbar").style.width = "0";
+      setMsg($("fwmsg"), `Not installed. The file is not a valid firmware image (${data.error || xhr.statusText}). The current firmware stays.`, "bad");
+    }
+  };
+  xhr.onerror = () => { $("fwupload").disabled = false; setMsg($("fwmsg"), "The upload failed. The current firmware stays.", "bad"); };
+  $("fwupload").disabled = true;
+  setMsg($("fwmsg"), "Installing. Do not close this page.");
+  xhr.send(form);
+};
+
+// ---- backup and reset ----
+$("restore").onclick = async () => {
+  const file = $("restorefile").files[0];
+  if (!file) { setMsg($("restoremsg"), "Select a backup file first.", "bad"); return; }
+  try {
+    const res = await fetch("/api/settings/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: await file.text() });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    setMsg($("restoremsg"), "The backup is restored. This page reloads.", "good");
+    setTimeout(() => location.reload(), 1500);
+  } catch (e) { setMsg($("restoremsg"), "Not restored: " + e.message + ".", "bad"); }
+};
+$("reset").onclick = async () => {
+  const keep = $("keepnet").checked;
+  const what = keep ? "all settings except the Wi-Fi settings and the device name" : "all settings, also the Wi-Fi settings";
+  if (!confirm(`Reset ${what}? This removes the calibration. Download a backup first if you want to keep it.`)) return;
+  try {
+    await api("/api/reset", { keepNetwork: keep });
+    setMsg($("resetmsg"), keep ? "The settings are reset. The sender restarts. This page reloads in 15 seconds."
+                               : "The settings are reset. The sender restarts and opens the setup network \"Xiao Audio Sync\".", "good");
+    if (keep) setTimeout(() => location.reload(), 15000);
+  } catch (e) { setMsg($("resetmsg"), "Not reset: " + e.message + ".", "bad"); }
 };
 
 function redrawAll() { drawCurve(); drawBars(); drawDeviation(); drawTrim(); drawCalCorrection(); }
