@@ -406,7 +406,128 @@ static void test_params_are_clamped() {
   for (int b = 0; b < kBands; b++) CHECK(dsp.output().bands[b] == ref.output().bands[b]);
 }
 
-TEST_MAIN(test_default_keep_factors(); test_scale_modes_match_wled(); test_default_bars_unchanged();
+// One-pole low-pass on a sample block sequence: about -12 dB at 6 kHz for fc = 1.5 kHz.
+static void feed_dark_pink(AudioDsp& dsp, float seconds, unsigned seed) {
+  std::vector<float> pink = make_pink_noise((size_t)(seconds * AudioDsp::kSampleRate), 2500.0f, seed);
+  const float a = 1.0f - std::exp(-2.0f * kPi * 1500.0f / AudioDsp::kSampleRate);
+  float y = 0;
+  for (float& x : pink) x = (y += a * (x - y));
+  for (size_t i = 0; i + AudioDsp::kBlock <= pink.size(); i += AudioDsp::kBlock) dsp.process_block(&pink[i], AudioDsp::kBlock);
+}
+
+static float bar_spread(AudioDsp& dsp, float seconds, unsigned seed) {
+  // Mean bar per band over `seconds` of dark pink noise, then the standard deviation over the bands.
+  double sum[kBands] = {};
+  int n = 0;
+  for (float t = 0; t < seconds; t += 0.25f, n++) {
+    feed_dark_pink(dsp, 0.25f, seed + n);
+    AudioDsp::Output o = dsp.output();
+    for (int b = 0; b < kBands; b++) sum[b] += o.bands[b];
+  }
+  double mean = 0;
+  for (double& v : sum) mean += (v /= n) / kBands;
+  double var = 0;
+  for (double v : sum) var += (v - mean) * (v - mean) / kBands;
+  return (float)std::sqrt(var);
+}
+
+static void test_balance_zero_keeps_bars() {
+  AudioDsp dsp;
+  AudioDsp::Params p = quiet_params();
+  p.balance = 0;
+  p.balanceS = 5;
+  dsp.set_params(p);
+  feed_pink(dsp, 2.0f, 900.0f, 7);
+  const uint8_t loud[kBands] = {72, 113, 151, 158, 133, 122, 101, 106, 121, 152, 135, 134, 140, 184, 207, 213};
+  AudioDsp::Output o = dsp.output();
+  for (int b = 0; b < kBands; b++) CHECK(o.bands[b] == loud[b]);
+}
+
+static void test_balance_evens_tilted_input() {
+  AudioDsp off, on;
+  AudioDsp::Params p = quiet_params();
+  p.balanceS = 5;
+  off.set_params(p);
+  p.balance = 100;
+  on.set_params(p);
+  feed_dark_pink(off, 15.0f, 21);
+  feed_dark_pink(on, 15.0f, 21);
+  const float sOff = bar_spread(off, 5.0f, 40), sOn = bar_spread(on, 5.0f, 40);
+  CHECK(sOff > 20.0f);
+  CHECK(sOn < 0.5f * sOff);
+}
+
+static void test_balance_gain_limits() {
+  AudioDsp dsp;
+  AudioDsp::Params p = quiet_params();
+  p.balance = 100;
+  p.balanceS = 5;
+  dsp.set_params(p);
+  feed_dark_pink(dsp, 15.0f, 3);
+  float g[kBands];
+  dsp.balance_gains(g);
+  bool boosted = false;
+  for (int b = 0; b < kBands; b++) {
+    CHECK(g[b] >= 0.25f - 1e-4f && g[b] <= 4.0f + 1e-4f);
+    boosted = boosted || g[b] > 1.5f;
+  }
+  CHECK(boosted);
+}
+
+// Pure gain rule: after the gains, every band gives the same bar (the mean of the bars that the levels give),
+// in every scaling mode. Strength scales the gain in dB; gains stay in -12..+12 dB; near-empty bands are not lifted.
+static void test_balance_gain_rule() {
+  float level[kBands], g[kBands];
+  for (int b = 0; b < kBands; b++) level[b] = 150.0f * std::pow(10.0f, -0.4f * b / 15.0f);  // 8 dB tilt
+  for (uint8_t mode = 0; mode <= 3; mode++) {
+    compute_balance_gains(level, 1.0f, mode, g);
+    float target = 0;
+    for (int b = 0; b < kBands; b++) target += scale_band(level[b], b, mode) / kBands;
+    float half[kBands];
+    compute_balance_gains(level, 0.5f, mode, half);
+    int free = 0;
+    for (int b = 0; b < kBands; b++) {
+      const float db = 20 * std::log10(g[b]);
+      if (std::fabs(db) > 11.9f) continue;  // at the ±12 dB limit: cannot reach the target
+      free++;
+      CHECK_NEAR(scale_band(level[b] * g[b], b, mode), target, 0.01 * target + 0.5);
+      CHECK_NEAR(20 * std::log10(half[b]), 0.5 * db, 0.05);
+    }
+    CHECK(free >= 8);
+  }
+
+  for (int b = 0; b < kBands; b++) level[b] = 150.0f;
+  level[5] = 1.5f;     // 40 dB below the others: near-empty, no lift
+  level[6] = 1000.0f;  // far above: cut, limited to -12 dB
+  compute_balance_gains(level, 1.0f, 3, g);
+  CHECK_NEAR(g[5], 1.0, 1e-3);
+  CHECK_NEAR(g[6], 0.2512, 1e-3);
+  for (int b = 0; b < kBands; b++) CHECK(g[b] >= 0.2511f && g[b] <= 3.982f);
+
+  for (int b = 0; b < kBands; b++) level[b] = 0.0f;  // nothing measured yet
+  compute_balance_gains(level, 1.0f, 3, g);
+  for (int b = 0; b < kBands; b++) CHECK_NEAR(g[b], 1.0, 1e-6);
+}
+
+static void test_balance_holds_when_gate_closed() {
+  AudioDsp dsp;
+  AudioDsp::Params p = quiet_params();
+  p.balance = 100;
+  p.balanceS = 5;
+  dsp.set_params(p);
+  feed_dark_pink(dsp, 15.0f, 5);
+  // The gate closes when the smoothed volume falls below the squelch, a moment after the sound stops.
+  float before[kBands], after[kBands];
+  feed_silence(dsp, (int)(2.0f * AudioDsp::kSampleRate / AudioDsp::kBlock));
+  dsp.balance_gains(before);
+  feed_silence(dsp, (int)(20.0f * AudioDsp::kSampleRate / AudioDsp::kBlock));
+  dsp.balance_gains(after);
+  for (int b = 0; b < kBands; b++) CHECK_NEAR(after[b], before[b], 0.01 * before[b]);
+}
+
+TEST_MAIN(test_balance_zero_keeps_bars(); test_balance_evens_tilted_input(); test_balance_gain_limits();
+          test_balance_gain_rule(); test_balance_holds_when_gate_closed();
+          test_default_keep_factors(); test_scale_modes_match_wled(); test_default_bars_unchanged();
           test_long_fall_decays_slower(); test_long_rise_rises_slower(); test_downscale_only_when_scaled();
           test_params_are_clamped();
           test_noise_measurements_work_below_squelch(); test_noise_measurements_match_band_energy_scale();

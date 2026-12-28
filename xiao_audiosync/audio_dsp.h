@@ -11,6 +11,14 @@
 // and the 0..255 limit. mode: 0 none, 1 log, 2 linear, 3 square root.
 float scale_band(float avg, int band, uint8_t mode);
 
+// Adaptive balance gains from the slow band levels (energies before scaling). The target is one bar height
+// for all bands: the mean of the bars that the levels give with scale_band(). Each band gets the gain that
+// gives the target bar (the inverse of scale_band), raised to strength (0..1), limited to -12..+12 dB.
+// WLED's scaling lifts high bands by up to 4.2x, so equal energies would not give equal bars. The lift fades
+// out for bands 18..30 dB below the geometric mean level, so near-empty bands are not pushed up.
+// All levels 0: gains 1.
+void compute_balance_gains(const float level[kBands], float strength, uint8_t mode, float out[kBands]);
+
 class AudioDsp {
  public:
   static constexpr int kBlock = 512;
@@ -26,6 +34,10 @@ class AudioDsp {
     uint16_t riseMs = 17;
     uint16_t fallMs = 125;
     uint8_t scale = 3;  // WLED FFTScalingMode: 0 none, 1 log, 2 linear, 3 square root
+    // Adaptive balance: each band moves around its own recent level. 0..100 % strength (0: off, as WLED),
+    // follower time constant 5..60 s.
+    uint8_t balance = 0;
+    uint8_t balanceS = 15;
   };
 
   // Values as WLED's transmitAudioData() would send them.
@@ -66,6 +78,9 @@ class AudioDsp {
   void spectrum(float raw[kBins], float corrected[kBins]) const;
   void reset_band_averages();
 
+  // Linear per-band gains of the adaptive balance now in use (1 when balance is 0).
+  void balance_gains(float out[kBands]) const;
+
   // Per-block factors of the bar smoothing (the share of the old value that stays), for tests.
   float riseKeep() const;
   float fallKeep() const;
@@ -83,6 +98,10 @@ class AudioDsp {
   float barTrim_[kBands];
   float riseKeep_;
   float fallKeep_;
+  float balanceA_ = 0;              // follower step per block
+  float balanceLevel_[kBands] = {};  // slow level of each band after gain, while the gate is open
+  float balanceGain_[kBands];
+  unsigned balanceTick_ = 0;
 
   float window_[kBlock];
   float buf_[kBlock];

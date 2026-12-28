@@ -52,6 +52,7 @@ float mapf(float x, float inMin, float inMax, float outMin, float outMax) {
 AudioDsp::AudioDsp() {
   for (int i = 0; i < kBins; i++) curve_[i] = 1.0f;
   for (int i = 0; i < kBands; i++) barTrim_[i] = 1.0f;
+  for (int i = 0; i < kBands; i++) balanceGain_[i] = 1.0f;
   // esp-dsp dsps_wind_flat_top_f32
   const float lenMult = 1.0f / (kBlock - 1);
   for (int i = 0; i < kBlock; i++) {
@@ -70,9 +71,61 @@ void AudioDsp::set_params(const Params& p) {
   params_.riseMs = std::clamp<uint16_t>(params_.riseMs, 10, 500);
   params_.fallMs = std::clamp<uint16_t>(params_.fallMs, 50, 2000);
   if (params_.scale > 3) params_.scale = 3;
+  params_.balance = std::min<uint8_t>(params_.balance, 100);
+  params_.balanceS = std::clamp<uint8_t>(params_.balanceS, 5, 60);
   constexpr float kBlockMs = 1000.0f * kBlock / kSampleRate;
   riseKeep_ = std::exp(-kBlockMs / params_.riseMs);
   fallKeep_ = std::exp(-kBlockMs / params_.fallMs);
+  balanceA_ = 1.0f - std::exp(-kBlockMs / (1000.0f * params_.balanceS));
+  if (params_.balance == 0)
+    for (float& g : balanceGain_) g = 1.0f;
+}
+
+void AudioDsp::balance_gains(float out[kBands]) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::memcpy(out, balanceGain_, sizeof(balanceGain_));
+}
+
+namespace {
+// Inverse of scale_band() for bar > 0: the smoothed band value that gives this bar.
+float unscale_band(float bar, int i, uint8_t mode) {
+  switch (mode) {
+    case 1:
+      return (std::exp(bar * kLog256 / 255.0f / (0.85f + float(i) / 18.0f)) + 8.0f) / 0.42f;
+    case 2:
+      return (bar / (0.85f + float(i) / 1.8f) + 4.0f) / 0.30f;
+    case 3: {
+      const float r = bar * 16.0f / 255.0f / (0.85f + float(i) / 4.5f);
+      return (r * r + 6.0f) / 0.38f;
+    }
+    default:
+      return bar + 4.0f;
+  }
+}
+}  // namespace
+
+void compute_balance_gains(const float level[kBands], float strength, uint8_t mode, float out[kBands]) {
+  float maxLevel = 0;
+  for (int b = 0; b < kBands; b++) maxLevel = std::max(maxLevel, level[b]);
+  if (maxLevel <= 0) {
+    for (int b = 0; b < kBands; b++) out[b] = 1.0f;
+    return;
+  }
+  const float minLevel = maxLevel * 1e-4f;  // -80 dB: keeps an empty band from dragging the mean down
+  float meanDb = 0, target = 0;
+  for (int b = 0; b < kBands; b++) {
+    meanDb += 20.0f * std::log10(std::max(level[b], minLevel)) / kBands;
+    target += std::max(scale_band(level[b], b, mode), 0.0f) / kBands;
+  }
+  if (target <= 1.0f) target = 1.0f;
+  for (int b = 0; b < kBands; b++) {
+    const float lvl = std::max(level[b], minLevel);
+    float gainDb = strength * 20.0f * std::log10(unscale_band(target, b, mode) / lvl);
+    const float below = meanDb - 20.0f * std::log10(lvl);
+    if (below > 18.0f && gainDb > 0) gainDb *= std::clamp((30.0f - below) / 12.0f, 0.0f, 1.0f);
+    gainDb = std::clamp(gainDb, -12.0f, 12.0f);
+    out[b] = std::pow(10.0f, gainDb / 20.0f);
+  }
 }
 
 float AudioDsp::riseKeep() const {
@@ -310,6 +363,9 @@ void AudioDsp::fft_and_bands() {
 
 void AudioDsp::post_process(bool noiseGateOpen) {
   const bool agc = params_.agcMode > 0;
+  const bool balance = params_.balance > 0;
+  // powf and log10f are slow without an FPU: new balance gains every 4th block only.
+  if (balance && ++balanceTick_ % 4 == 0) compute_balance_gains(balanceLevel_, params_.balance / 100.0f, params_.scale, balanceGain_);
   for (int i = 0; i < kBands; i++) {
     if (noiseGateOpen) {
       fftCalc_[i] *= kFftResultPink[i];
@@ -317,6 +373,10 @@ void AudioDsp::post_process(bool noiseGateOpen) {
       fftCalc_[i] *= agc ? multAgc_
                          : ((float)params_.gain / 40.0f * (float)params_.inputLevel / 128.0f + 1.0f / 16.0f);
       if (fftCalc_[i] < 0) fftCalc_[i] = 0;
+      if (balance) {
+        balanceLevel_[i] += balanceA_ * (fftCalc_[i] - balanceLevel_[i]);
+        fftCalc_[i] *= balanceGain_[i];
+      }
     }
 
     const float keep = fftCalc_[i] > fftAvg_[i] ? riseKeep_ : fallKeep_;
