@@ -301,6 +301,32 @@
     </div>
   </details>
 
+  <details class="step extra" id="stepha">
+    <summary><span class="num">•</span><h2>Home Assistant</h2><span class="sum" id="sumha"></span></summary>
+    <div class="body">
+      <div>
+        <form id="ha-form">
+          <div class="row"><label><input type="checkbox" id="ha-on"> Connect to Home Assistant</label></div>
+          <div class="row"><span style="width:7.5em">Broker</span><input id="ha-host" placeholder="IP address or name" maxlength="64" autocomplete="off"><span style="width:3em">Port</span><input id="ha-port" type="number" min="1" max="65535" style="width:6em"></div>
+          <div class="row"><span style="width:7.5em">User name</span><input id="ha-user" maxlength="64" autocomplete="off"></div>
+          <div class="row"><span style="width:7.5em">Password</span><input id="ha-pass" type="password" placeholder="empty: unchanged" maxlength="64" autocomplete="off"></div>
+          <div class="row"><span style="width:7.5em">Music off after</span><input id="ha-delay" type="number" min="5" max="3600" style="width:6em"><span class="dim">seconds of quiet</span></div>
+          <div class="row"><button id="ha-save" type="submit">Save</button></div>
+        </form>
+        <p>Status: <b id="ha-state">…</b></p>
+        <p id="ha-msg" class="msg"></p>
+      </div>
+      <div class="help">
+        <h3>What this section does</h3>
+        <p>The sender can connect to Home Assistant through MQTT. Home Assistant then shows the sender as a device, with controls and sensors. You do not have to add them by hand.</p>
+        <p>You need an MQTT broker. In Home Assistant, install the <b>Mosquitto broker</b> add-on and the <b>MQTT</b> integration. Then enter the address of Home Assistant here, and a Home Assistant user name and password.</p>
+        <p><b>Controls</b>: send sound to the lights (on or off), response, gain, squelch, AGC and restart. <b>Sensors</b>: music playing, sound level, lights receiving, and Wi-Fi signal.</p>
+        <p><b>Music playing</b> turns on after 3 seconds of sound above the squelch. It turns off after the time that you set here without sound. Use it in automations, for example to turn on the lights when music starts.</p>
+        <p>If the status shows an error, make sure that the broker address and the user name and password are correct.</p>
+      </div>
+    </div>
+  </details>
+
   <details class="step extra" id="stepfw">
     <summary><span class="num">•</span><h2>Firmware</h2><span class="sum" id="sumfw"></span></summary>
     <div class="body">
@@ -431,6 +457,34 @@ function showAgc() {
   }
   $("agcon").disabled = on;
 }
+
+function loadMqtt() {
+  const m = model.mqtt || {};
+  $("ha-on").checked = !!m.enabled;
+  $("ha-host").value = m.host || "";
+  $("ha-port").value = m.port || 1883;
+  $("ha-user").value = m.user || "";
+  $("ha-pass").value = "";
+  $("ha-delay").value = m.musicOffDelayS || 60;
+}
+
+$("ha-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const body = { enabled: $("ha-on").checked, host: $("ha-host").value.trim(), port: +$("ha-port").value,
+                 user: $("ha-user").value.trim(), musicOffDelayS: +$("ha-delay").value };
+  if ($("ha-pass").value) body.password = $("ha-pass").value;
+  if (body.enabled && !body.host) { setMsg($("ha-msg"), "Enter the broker address.", "bad"); return; }
+  $("ha-save").disabled = true;
+  try {
+    const r = await api("/api/mqtt", body);
+    model.mqtt = r.mqtt;
+    loadMqtt();
+    setMsg($("ha-msg"), body.enabled ? "Saved. The status shows the connection in a few seconds." : "Saved. The sender is not connected to Home Assistant.", "good");
+  } catch (e) {
+    setMsg($("ha-msg"), e.message + ".", "bad");
+  }
+  $("ha-save").disabled = false;
+};
 
 function loadAudio() {
   $("squelch").value = model.audio.squelch; $("gain").value = model.audio.gain;
@@ -859,6 +913,10 @@ async function refreshStatus() {
     $("st-rx").textContent = rx.total ? `${rx.ok} of ${rx.total} receiving` : "none found";
     $("st-rx").className = rx.total && rx.ok === rx.total ? "ok" : "warn";
     $("sumrx").textContent = $("st-rx").textContent;
+    const ha = s.mqtt || "off";
+    $("ha-state").textContent = { off: "off", connecting: "connecting…", connected: "connected" }[ha] || ha;
+    $("ha-state").className = ha === "connected" ? "ok" : ha.startsWith("error") ? "warn" : "";
+    $("sumha").textContent = ha;
     $("fwversion").textContent = s.version;
     $("sumfw").textContent = s.version;
     if ($("ssid").value === "" && s.ssid && document.activeElement !== $("ssid")) $("ssid").value = s.ssid;
@@ -1064,7 +1122,7 @@ async function init() {
   info = await api("/api/info");
   model = await api("/api/settings");
   if (!Array.isArray(model.trim) || model.trim.length !== BANDS) model.trim = new Array(BANDS).fill(0);
-  loadAudio(); loadEq(); showNoise();
+  loadAudio(); loadEq(); showNoise(); loadMqtt();
   updateSummaries(); redrawAll();
   connectLive();
   pollCal().catch(() => {});
