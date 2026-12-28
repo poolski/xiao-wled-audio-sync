@@ -11,6 +11,7 @@
 #include <string>
 
 #include "app.h"
+#include "mqtt.h"
 #include "net.h"
 #include "receivers.h"
 #include "settings_store.h"
@@ -99,6 +100,7 @@ void handle_status(AsyncWebServerRequest* req) {
   receivers_count(&rxOk, &rxTotal);
   doc["receivers"]["ok"] = rxOk;
   doc["receivers"]["total"] = rxTotal;
+  doc["mqtt"] = mqtt_state();
   send_json(req, 200, doc);
 }
 
@@ -300,6 +302,22 @@ void handle_update_done(AsyncWebServerRequest* req) {
   send_json(req, 200, doc);
 }
 
+void handle_mqtt(AsyncWebServerRequest* req, const std::string& body) {
+  bool ok;
+  std::string out;
+  {
+    std::lock_guard<std::mutex> g(app_settings_lock());
+    ok = apply_mqtt_request(body, app_settings());
+    if (ok) out = settings_to_json(app_settings(), false);
+  }
+  if (!ok) {
+    send_error(req, 400, "invalid MQTT settings");
+    return;
+  }
+  app_settings_changed();
+  req->send(200, "application/json", out.c_str());
+}
+
 void handle_receivers(AsyncWebServerRequest* req) {
   uint32_t ageMs = 0;
   const std::vector<Receiver> list = receivers_list(&ageMs);
@@ -351,6 +369,7 @@ void web_begin() {
     handle_receivers(req);
   });
   server.on("/api/receivers", HTTP_GET, handle_receivers);
+  on_json_post("/api/mqtt", handle_mqtt);
   server.on("/api/calibrate", HTTP_GET, handle_cal_status);
   server.on("/api/calibrate/silence", HTTP_POST, [](AsyncWebServerRequest* req) {
     app_calibration_start(Calibrator::Mode::Silence);
@@ -370,6 +389,8 @@ void web_begin() {
 }
 
 bool web_take_wifi_change() { return wifiChanged.exchange(false); }
+
+void web_request_restart() { request_restart(); }
 
 bool web_restart_due(uint32_t nowMs) {
   const uint32_t at = restartAtMs;

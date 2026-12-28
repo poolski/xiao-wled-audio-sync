@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include "audio_input.h"
+#include "mqtt.h"
 #include "net.h"
 #include "receivers.h"
 #include "settings_store.h"
@@ -197,6 +198,7 @@ void app_begin() {
   xTaskCreate(audio_task, "audio", 8192, nullptr, 5, nullptr);
   net_begin(settings, settingsLock);
   receivers_begin(settings, settingsLock);
+  mqtt_begin();
   web_begin();
 }
 
@@ -250,6 +252,8 @@ void app_loop() {
     dsp.band_energies(f.energy);
     web_push_live(f);
   }
+
+  mqtt_loop(now, last.sampleSmth);
 
   if (now - lastLog >= 5000) {
     lastLog = now;
