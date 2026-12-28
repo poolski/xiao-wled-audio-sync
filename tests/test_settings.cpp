@@ -1,0 +1,100 @@
+#include <string>
+
+#include "check.h"
+#include "settings.h"
+
+static bool same(const Settings& a, const Settings& b) {
+  bool eq = a.ssid == b.ssid && a.password == b.password && a.hostname == b.hostname && a.syncPort == b.syncPort &&
+            a.unicastTargets == b.unicastTargets && a.audio.squelch == b.audio.squelch &&
+            a.audio.gain == b.audio.gain && a.audio.agcMode == b.audio.agcMode &&
+            a.audio.inputLevel == b.audio.inputLevel;
+  for (int i = 0; i < kEqFilters; i++)
+    eq = eq && a.eq[i].enabled == b.eq[i].enabled && a.eq[i].type == b.eq[i].type &&
+         a.eq[i].freqHz == b.eq[i].freqHz && a.eq[i].gainDb == b.eq[i].gainDb && a.eq[i].q == b.eq[i].q;
+  for (int i = 0; i < kBands; i++) eq = eq && a.bandCalDb[i] == b.bandCalDb[i];
+  return eq;
+}
+
+static Settings changed() {
+  Settings s = default_settings();
+  s.ssid = "kitchen-2g";
+  s.password = "p\"ss word";
+  s.hostname = "mic-1";
+  s.syncPort = 12000;
+  s.unicastTargets = {"192.168.68.12", "192.168.68.13"};
+  s.audio.squelch = 35;
+  s.audio.gain = 40;
+  s.audio.agcMode = 2;
+  s.eq[2] = EqFilter{true, FilterType::Peaking, 1500.0f, 4.5f, 1.4f};
+  s.bandCalDb[9] = -6.1f;
+  return s;
+}
+
+static void test_defaults() {
+  Settings s = default_settings();
+  CHECK(s.ssid.empty());
+  CHECK(s.hostname == "keni-audio");
+  CHECK(s.syncPort == 11988);
+  CHECK(s.audio.squelch == 10 && s.audio.gain == 60 && s.audio.agcMode == 1 && s.audio.inputLevel == 128);
+  CHECK(s.eq[0].type == FilterType::LowShelf && s.eq[0].freqHz == 100.0f);
+  CHECK(s.eq[1].type == FilterType::Peaking && s.eq[1].freqHz == 300.0f && s.eq[1].q == 1.0f);
+  CHECK(s.eq[2].freqHz == 1000.0f && s.eq[3].freqHz == 3000.0f);
+  CHECK(s.eq[4].type == FilterType::HighShelf && s.eq[4].freqHz == 6000.0f && s.eq[4].q == 0.707f);
+  for (int i = 0; i < kEqFilters; i++) CHECK(s.eq[i].gainDb == 0.0f);
+  for (int i = 0; i < kBands; i++) CHECK(s.bandCalDb[i] == 0.0f);
+}
+
+static void test_round_trip() {
+  const Settings a = changed();
+  Settings b = default_settings();
+  CHECK(settings_from_json(settings_to_json(a, true), b));
+  CHECK(same(a, b));
+}
+
+static void test_password_hidden_and_kept() {
+  const Settings a = changed();
+  const std::string json = settings_to_json(a, false);
+  CHECK(json.find("ss word") == std::string::npos);
+  Settings b = a;
+  CHECK(settings_from_json(json, b));
+  CHECK(b.password == a.password);
+}
+
+static void test_garbage_leaves_settings_unchanged() {
+  const Settings a = changed();
+  Settings b = a;
+  CHECK(!settings_from_json("{not json", b));
+  CHECK(same(a, b));
+  CHECK(!settings_from_json("", b));
+  CHECK(same(a, b));
+}
+
+static void test_missing_keys_keep_values() {
+  const Settings a = changed();
+  Settings b = a;
+  CHECK(settings_from_json(R"({"audio":{"gain":20}})", b));
+  CHECK(b.audio.gain == 20);
+  b.audio.gain = a.audio.gain;
+  CHECK(same(a, b));
+}
+
+static void test_out_of_range_values_are_clamped() {
+  Settings b = default_settings();
+  CHECK(settings_from_json(
+      R"({"syncPort":0,"audio":{"agc":9},"eq":[{"on":true,"type":"peaking","freq":5,"gain":50,"q":0}]})", b));
+  CHECK(b.syncPort == 1);
+  CHECK(b.audio.agcMode == 3);
+  CHECK(b.eq[0].freqHz == 20.0f);
+  CHECK(b.eq[0].gainDb == 12.0f);
+  CHECK(b.eq[0].q == 0.1f);
+}
+
+static void test_unknown_filter_type_is_ignored() {
+  Settings b = default_settings();
+  CHECK(settings_from_json(R"({"eq":[{"type":"bandstop","gain":3}]})", b));
+  CHECK(b.eq[0].type == FilterType::LowShelf);
+  CHECK(b.eq[0].gainDb == 3.0f);
+}
+
+TEST_MAIN(test_defaults(); test_round_trip(); test_password_hidden_and_kept(); test_garbage_leaves_settings_unchanged();
+          test_missing_keys_keep_values(); test_out_of_range_values_are_clamped(); test_unknown_filter_type_is_ignored();)

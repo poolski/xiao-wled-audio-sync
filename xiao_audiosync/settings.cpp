@@ -1,0 +1,119 @@
+#include "settings.h"
+
+#include <ArduinoJson.h>
+
+#include <algorithm>
+
+namespace {
+const char* type_name(FilterType t) {
+  switch (t) {
+    case FilterType::LowShelf:
+      return "lowshelf";
+    case FilterType::HighShelf:
+      return "highshelf";
+    case FilterType::Peaking:
+    default:
+      return "peaking";
+  }
+}
+
+bool parse_type(const char* name, FilterType& out) {
+  if (!name) return false;
+  const std::string n(name);
+  if (n == "lowshelf") out = FilterType::LowShelf;
+  else if (n == "peaking") out = FilterType::Peaking;
+  else if (n == "highshelf") out = FilterType::HighShelf;
+  else return false;
+  return true;
+}
+
+template <typename T>
+void read_clamped(JsonVariantConst v, T& out, double lo, double hi) {
+  if (v.is<double>() || v.is<long>()) out = (T)std::clamp(v.as<double>(), lo, hi);
+}
+}  // namespace
+
+Settings default_settings() {
+  Settings s;
+  s.eq[0] = EqFilter{true, FilterType::LowShelf, 100.0f, 0.0f, 0.707f};
+  s.eq[1] = EqFilter{true, FilterType::Peaking, 300.0f, 0.0f, 1.0f};
+  s.eq[2] = EqFilter{true, FilterType::Peaking, 1000.0f, 0.0f, 1.0f};
+  s.eq[3] = EqFilter{true, FilterType::Peaking, 3000.0f, 0.0f, 1.0f};
+  s.eq[4] = EqFilter{true, FilterType::HighShelf, 6000.0f, 0.0f, 0.707f};
+  std::fill(s.bandCalDb, s.bandCalDb + kBands, 0.0f);
+  return s;
+}
+
+std::string settings_to_json(const Settings& s, bool includePassword) {
+  JsonDocument doc;
+  doc["wifi"]["ssid"] = s.ssid;
+  if (includePassword) doc["wifi"]["password"] = s.password;
+  doc["hostname"] = s.hostname;
+  doc["syncPort"] = s.syncPort;
+  JsonArray uni = doc["unicast"].to<JsonArray>();
+  for (const std::string& ip : s.unicastTargets) uni.add(ip);
+  doc["audio"]["squelch"] = s.audio.squelch;
+  doc["audio"]["gain"] = s.audio.gain;
+  doc["audio"]["agc"] = s.audio.agcMode;
+  doc["audio"]["inputLevel"] = s.audio.inputLevel;
+  JsonArray eq = doc["eq"].to<JsonArray>();
+  for (const EqFilter& f : s.eq) {
+    JsonObject o = eq.add<JsonObject>();
+    o["on"] = f.enabled;
+    o["type"] = type_name(f.type);
+    o["freq"] = f.freqHz;
+    o["gain"] = f.gainDb;
+    o["q"] = f.q;
+  }
+  JsonArray cal = doc["cal"].to<JsonArray>();
+  for (float v : s.bandCalDb) cal.add(v);
+  std::string out;
+  serializeJson(doc, out);
+  return out;
+}
+
+bool settings_from_json(const std::string& json, Settings& inOut) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json) || !doc.is<JsonObject>()) return false;
+  Settings s = inOut;
+
+  if (doc["wifi"]["ssid"].is<const char*>()) s.ssid = doc["wifi"]["ssid"].as<const char*>();
+  if (doc["wifi"]["password"].is<const char*>()) s.password = doc["wifi"]["password"].as<const char*>();
+  if (doc["hostname"].is<const char*>() && *doc["hostname"].as<const char*>())
+    s.hostname = doc["hostname"].as<const char*>();
+  read_clamped(doc["syncPort"], s.syncPort, 1, 65535);
+  if (doc["unicast"].is<JsonArrayConst>()) {
+    s.unicastTargets.clear();
+    for (JsonVariantConst ip : doc["unicast"].as<JsonArrayConst>())
+      if (ip.is<const char*>()) s.unicastTargets.push_back(ip.as<const char*>());
+  }
+
+  JsonVariantConst audio = doc["audio"];
+  read_clamped(audio["squelch"], s.audio.squelch, 0, 255);
+  read_clamped(audio["gain"], s.audio.gain, 0, 255);
+  read_clamped(audio["agc"], s.audio.agcMode, 0, 3);
+  read_clamped(audio["inputLevel"], s.audio.inputLevel, 0, 255);
+
+  if (doc["eq"].is<JsonArrayConst>()) {
+    int i = 0;
+    for (JsonVariantConst o : doc["eq"].as<JsonArrayConst>()) {
+      if (i >= kEqFilters) break;
+      EqFilter& f = s.eq[i++];
+      if (o["on"].is<bool>()) f.enabled = o["on"].as<bool>();
+      parse_type(o["type"].as<const char*>(), f.type);
+      read_clamped(o["freq"], f.freqHz, 20, 10000);
+      read_clamped(o["gain"], f.gainDb, -12, 12);
+      read_clamped(o["q"], f.q, 0.1, 10);
+    }
+  }
+  if (doc["cal"].is<JsonArrayConst>()) {
+    int i = 0;
+    for (JsonVariantConst v : doc["cal"].as<JsonArrayConst>()) {
+      if (i >= kBands) break;
+      read_clamped(v, s.bandCalDb[i++], -12, 12);
+    }
+  }
+
+  inOut = s;
+  return true;
+}
