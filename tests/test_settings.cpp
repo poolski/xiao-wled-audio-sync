@@ -266,7 +266,80 @@ static void test_sending_false_round_trip() {
   CHECK(!b.sending);
 }
 
-TEST_MAIN(test_round_trip_response_fields(); test_clamps_rise_fall_scale(); test_old_json_keeps_defaults();
+static Settings configured() {
+  Settings s = default_settings();
+  s.ssid = "home";
+  s.password = "secret-pass";
+  s.hostname = "kitchen-mic";
+  s.syncPort = 12000;
+  s.unicastTargets = {"192.168.1.20"};
+  s.bandCalDb[3] = 4.5f;
+  s.barTrimDb[5] = -6.0f;
+  s.eq[2].gainDb = 3.0f;
+  return s;
+}
+
+static void test_export_has_no_wifi_or_passwords() {
+  const std::string j = settings_export_json(configured());
+  CHECK(j.find("wifi") == std::string::npos);
+  CHECK(j.find("password") == std::string::npos);
+  CHECK(j.find("secret-pass") == std::string::npos);
+  CHECK(j.find("12000") != std::string::npos);
+}
+
+static void test_import_keeps_network() {
+  Settings target = default_settings();
+  target.ssid = "friend";
+  target.password = "friend-pass";
+  target.hostname = "xiao-audio-sync";
+  CHECK(apply_import(R"({"wifi":{"ssid":"other","password":"other-pass"},"hostname":"other-name"})", target));
+  CHECK(target.ssid == "friend");
+  CHECK(target.password == "friend-pass");
+  CHECK(target.hostname == "xiao-audio-sync");
+}
+
+static void test_import_applies_rest() {
+  Settings target = default_settings();
+  CHECK(apply_import(settings_export_json(configured()), target));
+  CHECK(target.syncPort == 12000);
+  CHECK(target.unicastTargets.size() == 1 && target.unicastTargets[0] == "192.168.1.20");
+  CHECK_NEAR(target.bandCalDb[3], 4.5, 1e-4);
+  CHECK_NEAR(target.barTrimDb[5], -6.0, 1e-4);
+  CHECK_NEAR(target.eq[2].gainDb, 3.0, 1e-4);
+}
+
+static void test_import_clamps() {
+  Settings target = default_settings();
+  CHECK(apply_import(R"({"trim":[99]})", target));
+  CHECK_NEAR(target.barTrimDb[0], 12.0, 1e-4);
+}
+
+static void test_import_bad_json_is_rejected() {
+  Settings target = configured();
+  const Settings before = target;
+  CHECK(!apply_import("not json", target));
+  CHECK(same(target, before));
+}
+
+static void test_reset_keep_network() {
+  const Settings r = reset_settings(configured(), true);
+  CHECK(r.ssid == "home");
+  CHECK(r.password == "secret-pass");
+  CHECK(r.hostname == "kitchen-mic");
+  CHECK(r.syncPort == 11988);
+  CHECK(r.unicastTargets.empty());
+  CHECK(r.bandCalDb[3] == 0.0f);
+  CHECK(r.barTrimDb[5] == 0.0f);
+  CHECK(r.eq[2].gainDb == 0.0f);
+}
+
+static void test_reset_full() {
+  CHECK(same(reset_settings(configured(), false), default_settings()));
+}
+
+TEST_MAIN(test_export_has_no_wifi_or_passwords(); test_import_keeps_network(); test_import_applies_rest();
+          test_import_clamps(); test_import_bad_json_is_rejected(); test_reset_keep_network(); test_reset_full();
+          test_round_trip_response_fields(); test_clamps_rise_fall_scale(); test_old_json_keeps_defaults();
           test_preset_names_round_trip(); test_presets_match(); test_json_has_response_name();
           test_post_response_then_explicit(); test_sending_false_round_trip();
           test_wifi_request_sets_credentials(); test_wifi_request_empty_password_same_ssid_keeps_password();

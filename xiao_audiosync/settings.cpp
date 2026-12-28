@@ -222,3 +222,32 @@ bool apply_hostname_request(const std::string& json, Settings& inOut) {
   if (deserializeJson(doc, json) || !doc["hostname"].is<const char*>()) return false;
   return normalize_hostname(doc["hostname"].as<const char*>(), inOut.hostname);
 }
+
+std::string settings_export_json(const Settings& s) {
+  JsonDocument doc;
+  deserializeJson(doc, settings_to_json(s, false));
+  doc.remove("wifi");
+  std::string out;
+  serializeJson(doc, out);
+  return out;
+}
+
+bool apply_import(const std::string& json, Settings& inOut) {
+  Settings s = inOut;
+  if (!settings_from_json(json, s)) return false;
+  s.ssid = inOut.ssid;
+  s.password = inOut.password;
+  s.hostname = inOut.hostname;
+  inOut = s;
+  return true;
+}
+
+Settings reset_settings(const Settings& cur, bool keepNetwork) {
+  Settings s = default_settings();
+  if (keepNetwork) {
+    s.ssid = cur.ssid;
+    s.password = cur.password;
+    s.hostname = cur.hostname;
+  }
+  return s;
+}

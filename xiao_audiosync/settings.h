@@ -45,3 +45,13 @@ bool apply_wifi_request(const std::string& json, Settings& inOut);
 // Applies {"hostname":...}. The name is lowercased and must be one DNS label (RFC 1123): 1..63 of a-z,
 // 0-9 and '-', not starting or ending with '-'. Returns false and leaves inOut unchanged otherwise.
 bool apply_hostname_request(const std::string& json, Settings& inOut);
+
+// Settings for a backup file: settings_to_json without the Wi-Fi block and without any password.
+std::string settings_export_json(const Settings& s);
+
+// Restores a backup: merges like settings_from_json, but keeps Wi-Fi, hostname and passwords.
+// Returns false and leaves inOut unchanged if json is not a JSON object.
+bool apply_import(const std::string& json, Settings& inOut);
+
+// Default settings; with keepNetwork, the Wi-Fi credentials and hostname of cur are kept.
+Settings reset_settings(const Settings& cur, bool keepNetwork);
