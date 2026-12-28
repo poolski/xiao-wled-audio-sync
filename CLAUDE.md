@@ -36,6 +36,9 @@ remotely through the UI.
   - `wled_info.*` (pure): receiver status from a WLED `/json/info`. `receivers.*`: FreeRTOS task (prio 1)
     that finds `_wled._tcp` boards by mDNS every 5 min (results merged; mDNS answers are unreliable) and
     reads `/json/info` of each board and unicast target every 30 s. Read-only.
+  - `ha_mqtt.*` (pure): Home Assistant discovery configs, `<host>/<entity>/set` commands, `MusicDetector`.
+    `mqtt.*`: esp-mqtt client from `Settings::mqtt`; restarts when the config changes; a low-priority task
+    "mqttpub" sends with `esp_mqtt_client_publish()` (enqueued messages leave at only 1 per second).
   - `version.h`: `XAS_VERSION` from the build flag, "dev" without it.
 - `web/index.html`: the whole UI (one file). Home card (status, "Send sound to the lights" pause switch,
   Response preset, live bars), then a collapsed "Advanced setup" with six numbered steps (Connect, Set the
@@ -105,13 +108,36 @@ wifi and hostname), `POST /api/hostname {hostname}` (validates, saves, restarts 
 no Wi-Fi block, no passwords), `POST /api/settings/import` (same rules as POST settings), `POST /api/reset
 {keepNetwork}` (defaults; keepNetwork keeps Wi-Fi and hostname; saves, restarts), `POST /api/update`
 (multipart field `file`: OTA image; restarts), `GET /api/receivers` (`{ageMs, list[{name,ip,status}]}`,
-status `receiving|no_packets|not_receive|no_audioreactive|unreachable`), `POST /api/receivers/scan`.
+status `receiving|no_packets|not_receive|no_audioreactive|unreachable`), `POST /api/receivers/scan`, `POST /api/mqtt {enabled,host,port,user,password,prefix,musicOffDelayS}`
+(empty password keeps the stored one if host and user are unchanged). `/api/status` has `mqtt`: off,
+connecting, connected or `error: ...`.
 WebSocket `/ws`: text JSON `{b[16] bars, e[16] band energies, v volume, p peak, f major peak}`.
 
 Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{squelch,gain,agc,inputLevel,riseMs,fallMs,scale,balance,balanceS}`,
 `response` (derived on GET; on POST a preset name calm/normal/lively applied before explicit `audio` keys),
 `sending` (false = pause),
-`eq[5]{on,type,freq,gain,q}`, `cal[16]` (dB), `trim[16]` (dB, -24..12), `noise[16]`, `noiseLevel`.
+`eq[5]{on,type,freq,gain,q}`, `cal[16]` (dB), `trim[16]` (dB, -24..12), `noise[16]`, `noiseLevel`,
+`mqtt{enabled,host,port,user,prefix,musicOffDelayS}` (password only in NVS; import keeps it; reset clears MQTT).
+
+## Home Assistant (MQTT)
+
+- Availability `<host>/status` (LWT "offline", retained; "online" on connect). States `<host>/<entity>/state`,
+  commands `<host>/<entity>/set`, discovery `<prefix>/<component>/<host>_<entity>/config` (retained).
+- Entities: switch `sending`, select `response`, number `gain` and `squelch`, select `agc`
+  (off/normal/vivid/lazy), button `restart`, binary_sensor `music`, sensor `level` (volume after the gate,
+  at most 1/s), `receivers` (number receiving); diagnostic `rssi`, `ip`, `uptime`, `version` (every 60 s).
+- On `<prefix>/status` = "online" (HA restart) the device sends discovery and states again.
+- `music`: on after 3 s of gated volume >= 2, off after `musicOffDelayS` of quiet. The squelch gates the raw
+  level before the gain, so the volume is never compared with the squelch.
+- Test broker (no install needed):
+
+  ```sh
+  printf 'listener 1883\nallow_anonymous true\n' > $TMPDIR/mosquitto.conf
+  docker run -d --rm --name xas-mosquitto -p 1883:1883 \
+    -v $TMPDIR/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro eclipse-mosquitto:2
+  docker exec xas-mosquitto mosquitto_sub -v -t '#'
+  docker exec xas-mosquitto mosquitto_pub -t xiao-audio-sync/sending/set -m OFF
+  ```
 
 ## Decisions to keep
 
@@ -171,13 +197,17 @@ Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{sq
   silence measurement).
 - Branch `usability` (from `audio-sync-sender`): plan `plans/xiao-audio-sync-usability`, spec
   `specs/xiao-audio-sync-usability`, ledger `.superpowers/sdd/xiao-audio-sync-usability/progress.md`.
-  Phase 1 (tasks 1-8) is done; phase 2 (MQTT for Home Assistant, tasks 9-11) is next.
+  Phase 1 (tasks 1-8), adaptive balance (12-13) and phase 2 (MQTT, 9-11) are done. Next: final review.
 - Open:
   - Test with a real Brainboard in Sync Receive mode (needs Kyrill's OK; board must be on the XIAO's
     subnet). WLED-side unicast is untested.
   - Task 9: end-to-end acceptance (all bands within +-3 dB of pink after calibration, 30 min soak).
   - Final whole-branch review, then finish the branch.
   - The page has never been checked in a real browser by an agent; Kyrill checks it.
+  - After an OTA restart the Wi-Fi rejoin took 6 s, 87 s, and once did not happen until Kyrill acted.
+    Cause unknown.
+  - DSP max reached 21.4 ms (budget 23.2) with the balance on; spread the balance gain work if it grows.
+  - MQTT power-cut LWT (45 s) and "music off" on the device are not tested (the room was not quiet).
   - The XIAO stopped responding on USB twice while the DSP was overloaded; not seen since the integer
     FFT. Cause not confirmed.
 - The stored calibration on the test device is from the laptop speaker; recalibrate at the friend's
