@@ -43,6 +43,14 @@ void net_begin(const Settings& settings, std::mutex& lock) {
   WiFi.setHostname(hostname.c_str());
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(false);  // NetPolicy owns retries
+  // Why a connect attempt failed or a connection dropped (to diagnose slow rejoins, e.g. with the AP on).
+  WiFi.onEvent(
+      [](WiFiEvent_t, WiFiEventInfo_t info) {
+        const auto reason = (wifi_err_reason_t)info.wifi_sta_disconnected.reason;
+        Serial.printf("net: station disconnected, reason %d (%s), rssi %d, setup AP %s\n", (int)reason,
+                      WiFi.disconnectReasonName(reason), info.wifi_sta_disconnected.rssi, apRunning ? "on" : "off");
+      },
+      ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 }
 
 void net_loop() {
