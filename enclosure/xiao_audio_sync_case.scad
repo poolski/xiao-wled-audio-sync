@@ -43,7 +43,7 @@ pad_len = 1.6;         // pad plus solder fillet, along the edge
 fillet_out = 0.6;      // solder and wire beyond the board edge
 fillet_up = 1.0;       // solder fillet above the PCB top
 ufl_h = 2.5;           // U.FL plug top above the PCB (mated)
-ufl_xy = [xiao_l / 2 - 2.5, xiao_w / 2 - 4];  // ASSUMED: front end, +y side; check on the board
+ufl_xy = [xiao_l / 2 - 2.5, xiao_w / 2 - 4];  // end opposite the USB-C (Kyrill); side not known: sweep y in -4.9..4.9
 cable_d = 1.4;         // antenna coax with margin
 plug_mould = [10.5, 6];  // USB-C cable plug moulding (w x h)
 
@@ -198,7 +198,9 @@ lid_hole_xy = boss_xy;
 post_d = 3;
 post_gap = 0.1;             // posts stop this far above their targets (part heights are estimates)
 // post positions in the XIAO frame: on the USB-C shell, and on the component area
-post_xy = [[-xiao_l / 2 - usb_overhang + usb_d / 2, 0, usb_h], [xiao_l / 2 - 5, 0, xiao_parts_h]];
+// The second post sits mid-board on the side away from the antenna slot, so that the coax from the U.FL
+// (front end, any side) can pass it.
+post_xy = [[-xiao_l / 2 - usb_overhang + usb_d / 2, 0, usb_h], [0, -3, xiao_parts_h]];
 
 module lid() {
   difference() {
