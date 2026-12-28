@@ -230,7 +230,7 @@ void AudioDsp::mic_filter(float* s, int n) {
 void AudioDsp::fft_and_bands() {
   const unsigned long now = (unsigned long)nowMs_;
 
-  // WLED skips the FFT while the noise gate is closed; it runs here anyway for the live spectrum.
+  // WLED skips the FFT while the noise gate is closed; it runs here anyway for the noise floor.
   // Fixed-point FFT as WLED uses on chips without an FPU. Unlike WLED, the block is first shifted up so
   // that its peak fills the int16 range; otherwise quiet rooms lose most bins to rounding.
   {

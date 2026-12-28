@@ -213,12 +213,11 @@ void app_loop() {
 
   if (now - lastLive >= kLiveIntervalMs) {
     lastLive = now;
-    static LiveFrame f;  // 2 kB: keep it off the loop task stack
+    static LiveFrame f;
     f.out = last;
     f.out.peak = livePeak;
     livePeak = false;
     dsp.band_energies(f.energy);
-    dsp.spectrum(f.spectrumRaw, f.spectrumCorrected);
     web_push_live(f);
   }
 

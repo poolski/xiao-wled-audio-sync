@@ -31,6 +31,4 @@ CalStatus app_calibration_status();
 struct LiveFrame {
   AudioDsp::Output out;  // peak is true if any peak happened since the last frame
   float energy[kBands];
-  float spectrumRaw[kBins];        // FFT magnitudes as measured
-  float spectrumCorrected[kBins];  // with the EQ and calibration curve applied
 };
