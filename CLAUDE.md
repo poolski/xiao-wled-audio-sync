@@ -39,7 +39,7 @@ remotely through the UI.
 - `tools/`: `embed_web.py` (gzip page -> `web_assets.h`), `virtual_brainboard.py` (UDP receiver that
   decodes V2 packets), `gen_pink_reference.cpp`, `offline_calibrate.cpp`, `capture_usb_audio.py`.
 - `spikes/`: early I2S/web-server spike; not part of the firmware.
-- `enclosure/xiao_audio_sync_case.scad`: parametric 3D-printed case (base, lid, fit-test coupon). Spec and
+- `enclosure/xiao_audio_sync_case.scad`: parametric 3D-printed case (base, front panel, lid). Spec and
   plan: Serena memories `specs/xiao-audio-sync-enclosure`, `plans/xiao-audio-sync-enclosure` (project `keni`).
 
 ## Commands
@@ -71,16 +71,18 @@ esptool --port $P --after hard-reset read-mac   # reset the board
 openscad --backend=manifold -o enclosure/out/xiao_audio_sync_base.stl -D 'part="base"' enclosure/xiao_audio_sync_case.scad
 ```
 
-- `part`: `coupon`, `base`, `lid` (exported outside face down), `assembly` (with board models).
-- Collision checks `check_coupon`, `check_mic`, `check_xiao`, `check_usb`, `check_cable`, `check_lid` must print
+- `part`: `base`, `panel`, `lid` (panel and lid export outside face down), `assembly` (`show_boards`
+  adds the board models; turn it off before an export).
+- Collision checks `check_panel`, `check_mic`, `check_xiao`, `check_usb`, `check_cable`, `check_lid` must print
   "Current top level object is empty" with `-D press=-0.05`. Asserts cover wire room, USB-C alignment,
   antenna slot and post positions. STLs and `enclosure/out/` are git-ignored.
-- Mic: plain side flat on the front wall, two pins in the U-notches (`press` = interference, default
-  0.15; tune with the coupon). M2 heat-set inserts: holes 3.2 x 5 mm. USB-C and the antenna cable exit
+- Mic: plain side flat on the removable front panel, two pins in the U-notches (`press` = interference,
+  default 0.15; tune by reprinting the panel). The panel slides into grooves behind 2 mm front lips and
+  the lid holds it down; an assert keeps the lips >= 1 mm after the rounded corners. M2 heat-set inserts: holes 3.2 x 5 mm. USB-C and the antenna cable exit
   the rear wall (antenna slot open at the top).
 - Assumed, not measured: mic PCB 1.6 mm, XIAO PCB 1.2 mm, XIAO parts 3 mm tall, U.FL position
   side (`ufl_xy`; the end opposite the USB-C is confirmed). Run `check_lid` with `-D 'ufl_xy=[8,y]'` for y in
-  -4.9..4.9: all must be empty. The coupon prints standing, so its pins print like the base pins.
+  -4.9..4.9: all must be empty.
 - OrcaSlicer CLI does not slice without a full printer profile; slice in the GUI.
 
 ## HTTP API (device)
