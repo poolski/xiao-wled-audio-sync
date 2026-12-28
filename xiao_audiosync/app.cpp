@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include <Arduino.h>
+#include <esp_ota_ops.h>
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +11,10 @@
 #include "settings_store.h"
 #include "sync_sender.h"
 #include "web.h"
+
+// The core marks a new OTA image valid at boot unless this returns true (esp32-hal-misc.c); this firmware
+// marks it later, in mark_image_valid_when_healthy().
+extern "C" bool verifyRollbackLater() { return true; }
 
 namespace {
 constexpr uint32_t kSendIntervalMs = 22;  // WLED drops packets that arrive less than 20 ms apart
@@ -55,6 +60,23 @@ void set_flat_curve() {
 }
 
 bool sendingOn = true;  // main loop only
+
+// A new OTA image stays "pending verify" until app_loop marks it valid after kValidAfterMs of healthy
+// running. A crash or power cut before that makes the bootloader start the previous image.
+constexpr uint32_t kValidAfterMs = 60000;
+bool imageMarked = false;
+
+// force: a restart requested through the web UI; the image served that request, so it counts as healthy.
+void mark_image_valid_when_healthy(uint32_t now, bool force = false) {
+  if (imageMarked || (!force && now < kValidAfterMs) || blocks == 0) return;
+  imageMarked = true;
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  esp_ota_img_states_t state;
+  if (esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
+    esp_ota_mark_app_valid_cancel_rollback();
+    Serial.println("ota: image marked valid");
+  }
+}
 
 // Applies settings to the DSP and the sender. Called from the main loop only.
 void apply(const Settings& s, bool calibrating) {
@@ -190,11 +212,13 @@ void app_loop() {
 
   const uint32_t now = millis();
   if (web_restart_due(now)) {
+    mark_image_valid_when_healthy(now, true);
     Serial.println("app: restarting (requested by the web UI)");
     Serial.flush();
     ESP.restart();
   }
   calibration_loop(now);
+  mark_image_valid_when_healthy(now);
 
   if (changed.exchange(false)) {
     apply(snapshot(), calibrating());

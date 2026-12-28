@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
+#include <Update.h>
 #include <WiFi.h>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include "net.h"
 #include "settings_store.h"
 #include "sync_sender.h"
+#include "version.h"
 #include "web_assets.h"
 
 namespace {
@@ -91,6 +93,7 @@ void handle_status(AsyncWebServerRequest* req) {
   }
   doc["packets"] = sync_sender_packets_sent();
   doc["uptime"] = millis() / 1000;
+  doc["version"] = XAS_VERSION;
   send_json(req, 200, doc);
 }
 
@@ -245,6 +248,53 @@ void handle_hostname(AsyncWebServerRequest* req, const std::string& body) {
   send_json(req, 200, doc);
 }
 
+// Firmware upload (multipart, field "file"). Update writes to the inactive OTA slot; the new image runs
+// after the restart and is marked valid by app_loop after 60 s (rollback otherwise).
+AsyncWebServerRequest* updateOwner = nullptr;  // the request that holds Update; async_tcp task only
+bool updateFailed = false;
+
+void handle_update_chunk(AsyncWebServerRequest* req, const String&, size_t index, uint8_t* data, size_t len,
+                         bool final) {
+  if (index == 0) {
+    if (updateOwner) return;  // another upload is running
+    updateOwner = req;
+    req->onDisconnect([req]() {
+      if (updateOwner != req) return;
+      if (Update.isRunning()) Update.abort();
+      updateOwner = nullptr;
+    });
+    updateFailed = !Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
+    Serial.printf("ota: upload started%s\n", updateFailed ? ", begin failed" : "");
+  }
+  if (req != updateOwner || updateFailed) return;
+  if (Update.write(data, len) != len) updateFailed = true;
+  if (final && !updateFailed && !Update.end(true)) updateFailed = true;
+}
+
+void handle_update_done(AsyncWebServerRequest* req) {
+  if (!updateOwner) {
+    send_error(req, 400, "no firmware file in the request");
+    return;
+  }
+  if (req != updateOwner) {
+    send_error(req, 409, "another firmware upload is running");
+    return;
+  }
+  updateOwner = nullptr;
+  if (updateFailed || !Update.isFinished()) {
+    String err = Update.errorString();
+    if (Update.isRunning()) Update.abort();
+    Serial.printf("ota: failed: %s\n", err.c_str());
+    send_error(req, 400, err.c_str());
+    return;
+  }
+  Serial.println("ota: image written, restarting");
+  request_restart();
+  JsonDocument doc;
+  doc["ok"] = true;
+  send_json(req, 200, doc);
+}
+
 // Phones probe fixed URLs (generate_204, hotspot-detect.html, ...) to find a captive portal; on the setup
 // AP every unknown request is sent to the UI.
 void handle_not_found(AsyncWebServerRequest* req) {
@@ -268,11 +318,13 @@ void web_begin() {
   on_json_post("/api/wifi", handle_wifi);
   on_json_post("/api/hostname", handle_hostname);
   server.on("/api/info", HTTP_GET, handle_info);
-  server.on("/api/settings", HTTP_GET, handle_get_settings);
-  on_json_post("/api/settings", handle_post_settings);
+  // A handler for "/x" also matches "/x/...", so the longer paths go first.
   server.on("/api/settings/export", HTTP_GET, handle_export);
   on_json_post("/api/settings/import", handle_post_settings);
+  server.on("/api/settings", HTTP_GET, handle_get_settings);
+  on_json_post("/api/settings", handle_post_settings);
   on_json_post("/api/reset", handle_reset);
+  server.on("/api/update", HTTP_POST, handle_update_done, handle_update_chunk);
   server.on("/api/calibrate", HTTP_GET, handle_cal_status);
   server.on("/api/calibrate/silence", HTTP_POST, [](AsyncWebServerRequest* req) {
     app_calibration_start(Calibrator::Mode::Silence);
