@@ -125,10 +125,10 @@
   </details>
 
   <details class="step" id="step3">
-    <summary><span class="num">3</span><h2>Calibrate with pink noise</h2><span class="sum" id="sum3"></span></summary>
+    <summary><span class="num">3</span><h2>Calibrate</h2><span class="sum" id="sum3"></span></summary>
     <div class="body">
       <div>
-        <div class="row"><button id="calsilence" class="secondary" type="button">1. Measure silence (5 s)</button><button id="calstart" type="button">2. Calibrate with pink noise (10 s)</button><button id="calreset" class="secondary" type="button">Remove calibration</button></div>
+        <div class="row"><button id="calsilence" class="secondary" type="button">1. Measure silence (5 s)</button><button id="calstart" type="button">2. Calibrate (10 s)</button><button id="calreset" class="secondary" type="button">Remove calibration</button></div>
         <p id="noisestate" class="caption"></p>
         <div class="progress"><div id="calbar"></div></div>
         <p id="calmsg" class="msg"></p>
@@ -145,7 +145,7 @@
           <li>Put the microphone where it stays.</li>
           <li>Stop all sound. Push <b>Measure silence</b>. Keep the room quiet for 5 seconds.</li>
           <li>Play pink noise from the main speaker at a normal volume.</li>
-          <li>Push <b>Calibrate with pink noise</b>. Keep the room quiet for 10 seconds.</li>
+          <li>Push <b>Calibrate</b>. Keep the room quiet for 10 seconds.</li>
           <li>Look at the difference chart. All bands must be green.</li>
         </ol>
         <p>The silence measurement finds the noise of the room and the microphone. Then the calibration makes sure that the pink noise is at least 10 dB louder than this noise in each band. The silence measurement also gives a squelch value for step 2. It is optional, but recommended.</p>
@@ -228,7 +228,7 @@
     <summary>Advanced</summary>
     <div class="row"><span style="width:7.5em">Sync port</span><input id="syncPort" type="number" min="1" max="65535"></div>
     <div class="row"><span style="width:7.5em">Unicast to</span><input id="unicast" placeholder="Optional: IP addresses, with commas between them"></div>
-    <p class="dim">The sender always sends to the multicast address 239.0.0.1. Add IP addresses only if a controller does not get the multicast data. Port 11988 is the WLED default.</p>
+    <p class="dim">The sender always sends to the multicast address 239.0.0.1. Add IP addresses only if a controller does not get the multicast data. Port 11988 is the WLED default. On each WLED controller, set the audio sync to Receive, with the same port.</p>
   </details>
 </main>
 <script>
@@ -700,7 +700,7 @@ async function pollCal() {
   }
   model = await api("/api/settings");
   if (c.state === "done" && calJustRan && c.mode === "silence") {
-    setMsg($("calmsg"), "The noise floor is measured. Now play pink noise and push Calibrate with pink noise.", "good");
+    setMsg($("calmsg"), "The noise floor is measured. Now play pink noise and push Calibrate.", "good");
   } else if (c.state === "done" && calJustRan) {
     setMsg($("calmsg"), "Calibration is complete. Keep the pink noise on and look at the difference chart.", "good");
     $("step4").open = true;
