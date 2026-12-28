@@ -4,15 +4,21 @@
 Joins 239.0.0.1:PORT, accepts a packet only as WLED 16.0.1 does (exactly 44 bytes, header "00002"),
 and shows the 16 bands, volume, peak and major peak as terminal bars.
 
-  virtual_brainboard.py [--port 11988] [--once N]
+  virtual_brainboard.py [--port 11988] [--once N] [--http 8090] [--quiet]
 
 --once N prints N decoded packets as JSON lines, then a summary line, and exits (for scripted checks).
+--http PORT serves /json/info as a WLED 16.0.1 receiver would (" - receiving" while a valid packet arrived in
+the last 2.5 s, else " - idle") and advertises _wled._tcp with macOS dns-sd, so the XIAO's receivers panel
+finds it. 0 turns this off. --quiet: no terminal bars (for running in the background).
 """
 import argparse
+import http.server
 import json
 import socket
 import struct
+import subprocess
 import sys
+import threading
 import time
 
 FMT = "<6s2xffBx16sHff"  # WLED audioSyncPacket V2, 44 bytes
@@ -39,6 +45,40 @@ def decode(data: bytes):
             "magnitude": mag, "majorPeak": major}
 
 
+last_ok_time = 0.0  # time of the last valid packet, for /json/info
+
+
+def info_json() -> bytes:
+    receiving = time.time() - last_ok_time < 2.5
+    u = {"AudioReactive": ["<button class=\"btn btn-xs\"><i class=\"icons on\">&#xe08f;</i></button>"],
+         "Audio Source": ["UDP sound sync", " - receiving" if receiving else " - idle"],
+         "UDP Sound Sync": ["receive mode", " v2"] if receiving else ["receive mode"]}
+    return json.dumps({"ver": "16.0.1", "name": "virtual-brainboard", "brand": "WLED", "u": u}).encode()
+
+
+class InfoHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/json/info":
+            self.send_error(404)
+            return
+        body = info_json()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def start_http(port: int):
+    srv = http.server.ThreadingHTTPServer(("", port), InfoHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return subprocess.Popen(["dns-sd", "-R", "virtual-brainboard", "_wled._tcp", "local", str(port)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def bar(v: float, width: int) -> str:
     n = int(max(0.0, min(1.0, v)) * width)
     return "#" * n + "." * (width - n)
@@ -48,7 +88,19 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=11988)
     ap.add_argument("--once", type=int, default=0)
+    ap.add_argument("--http", type=int, default=8090)
+    ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
+    advert = start_http(args.http) if args.http else None
+    try:
+        run(args)
+    finally:
+        if advert:
+            advert.terminate()
+
+
+def run(args) -> None:
+    global last_ok_time
     s = open_socket(args.port)
     ok = rejected = 0
     t0 = time.time()
@@ -65,6 +117,7 @@ def main() -> None:
             rejected += 1
             continue
         ok += 1
+        last_ok_time = time.time()
         rate_n += 1
         if time.time() - rate_t >= 1.0:
             rate = rate_n / (time.time() - rate_t)
@@ -74,6 +127,8 @@ def main() -> None:
             print(json.dumps(p))
             if ok >= args.once:
                 break
+            continue
+        if args.quiet:
             continue
         lines = [f"from {addr[0]}  {rate:5.1f} pkt/s  ok {ok}  rejected {rejected}",
                  f"vol  {bar(p['sampleSmth'] / 255, 40)} {p['sampleSmth']:6.1f}   peak {'*' if p['peak'] else ' '}",
