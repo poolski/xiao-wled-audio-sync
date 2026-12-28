@@ -43,7 +43,48 @@ template <typename T>
 void read_clamped(JsonVariantConst v, T& out, double lo, double hi) {
   if (v.is<double>() || v.is<long>()) out = (T)std::clamp(v.as<double>(), lo, hi);
 }
+struct Preset {
+  Response r;
+  const char* name;
+  uint8_t scale;
+  uint16_t riseMs, fallMs;
+};
+constexpr Preset kPresets[] = {
+    {Response::Calm, "calm", 1, 50, 500},
+    {Response::Normal, "normal", 3, 17, 125},
+    {Response::Lively, "lively", 2, 10, 60},
+};
 }  // namespace
+
+void apply_response(Response r, AudioDsp::Params& p) {
+  for (const Preset& k : kPresets)
+    if (k.r == r) {
+      p.scale = k.scale;
+      p.riseMs = k.riseMs;
+      p.fallMs = k.fallMs;
+    }
+}
+
+Response match_response(const AudioDsp::Params& p) {
+  for (const Preset& k : kPresets)
+    if (p.scale == k.scale && p.riseMs == k.riseMs && p.fallMs == k.fallMs) return k.r;
+  return Response::Custom;
+}
+
+const char* response_name(Response r) {
+  for (const Preset& k : kPresets)
+    if (k.r == r) return k.name;
+  return "custom";
+}
+
+bool response_from_name(const std::string& name, Response* out) {
+  for (Response r : {Response::Calm, Response::Normal, Response::Lively, Response::Custom})
+    if (name == response_name(r)) {
+      *out = r;
+      return true;
+    }
+  return false;
+}
 
 Settings default_settings() {
   Settings s;
@@ -70,6 +111,11 @@ std::string settings_to_json(const Settings& s, bool includePassword) {
   doc["audio"]["gain"] = s.audio.gain;
   doc["audio"]["agc"] = s.audio.agcMode;
   doc["audio"]["inputLevel"] = s.audio.inputLevel;
+  doc["audio"]["riseMs"] = s.audio.riseMs;
+  doc["audio"]["fallMs"] = s.audio.fallMs;
+  doc["audio"]["scale"] = s.audio.scale;
+  doc["response"] = response_name(match_response(s.audio));
+  doc["sending"] = s.sending;
   JsonArray eq = doc["eq"].to<JsonArray>();
   for (const EqFilter& f : s.eq) {
     JsonObject o = eq.add<JsonObject>();
@@ -106,11 +152,18 @@ bool settings_from_json(const std::string& json, Settings& inOut) {
       if (ip.is<const char*>()) s.unicastTargets.push_back(ip.as<const char*>());
   }
 
+  Response preset;
+  if (doc["response"].is<const char*>() && response_from_name(doc["response"].as<const char*>(), &preset))
+    apply_response(preset, s.audio);
+  if (doc["sending"].is<bool>()) s.sending = doc["sending"].as<bool>();
   JsonVariantConst audio = doc["audio"];
   read_clamped(audio["squelch"], s.audio.squelch, 0, 255);
   read_clamped(audio["gain"], s.audio.gain, 0, 255);
   read_clamped(audio["agc"], s.audio.agcMode, 0, 3);
   read_clamped(audio["inputLevel"], s.audio.inputLevel, 0, 255);
+  read_clamped(audio["riseMs"], s.audio.riseMs, 10, 500);
+  read_clamped(audio["fallMs"], s.audio.fallMs, 50, 2000);
+  read_clamped(audio["scale"], s.audio.scale, 0, 3);
 
   if (doc["eq"].is<JsonArrayConst>()) {
     int i = 0;

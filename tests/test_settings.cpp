@@ -7,7 +7,8 @@ static bool same(const Settings& a, const Settings& b) {
   bool eq = a.ssid == b.ssid && a.password == b.password && a.hostname == b.hostname && a.syncPort == b.syncPort &&
             a.unicastTargets == b.unicastTargets && a.audio.squelch == b.audio.squelch &&
             a.audio.gain == b.audio.gain && a.audio.agcMode == b.audio.agcMode &&
-            a.audio.inputLevel == b.audio.inputLevel;
+            a.audio.inputLevel == b.audio.inputLevel && a.audio.riseMs == b.audio.riseMs &&
+            a.audio.fallMs == b.audio.fallMs && a.audio.scale == b.audio.scale && a.sending == b.sending;
   for (int i = 0; i < kEqFilters; i++)
     eq = eq && a.eq[i].enabled == b.eq[i].enabled && a.eq[i].type == b.eq[i].type &&
          a.eq[i].freqHz == b.eq[i].freqHz && a.eq[i].gainDb == b.eq[i].gainDb && a.eq[i].q == b.eq[i].q;
@@ -182,7 +183,93 @@ static void test_wifi_request_rejects_bad_input() {
   CHECK(same(a, s));
 }
 
-TEST_MAIN(test_wifi_request_sets_credentials(); test_wifi_request_empty_password_same_ssid_keeps_password();
+static void test_round_trip_response_fields() {
+  Settings a = default_settings();
+  a.audio.riseMs = 40;
+  a.audio.fallMs = 700;
+  a.audio.scale = 1;
+  Settings b = default_settings();
+  CHECK(settings_from_json(settings_to_json(a, true), b));
+  CHECK(b.audio.riseMs == 40);
+  CHECK(b.audio.fallMs == 700);
+  CHECK(b.audio.scale == 1);
+}
+
+static void test_clamps_rise_fall_scale() {
+  Settings s = default_settings();
+  CHECK(settings_from_json(R"({"audio":{"riseMs":5,"fallMs":10,"scale":7}})", s));
+  CHECK(s.audio.riseMs == 10);
+  CHECK(s.audio.fallMs == 50);
+  CHECK(s.audio.scale == 3);
+  CHECK(settings_from_json(R"({"audio":{"riseMs":9000,"fallMs":9000}})", s));
+  CHECK(s.audio.riseMs == 500);
+  CHECK(s.audio.fallMs == 2000);
+}
+
+// JSON as stored by the firmware before these keys existed.
+static void test_old_json_keeps_defaults() {
+  Settings s = default_settings();
+  CHECK(settings_from_json(R"({"wifi":{"ssid":"x"},"hostname":"xiao-audio-sync","syncPort":11988,"unicast":[],)"
+                           R"("audio":{"squelch":10,"gain":60,"agc":1,"inputLevel":128}})",
+                           s));
+  CHECK(s.audio.riseMs == 17);
+  CHECK(s.audio.fallMs == 125);
+  CHECK(s.audio.scale == 3);
+  CHECK(s.sending);
+}
+
+static void test_preset_names_round_trip() {
+  for (Response r : {Response::Calm, Response::Normal, Response::Lively, Response::Custom}) {
+    Response back = Response::Custom;
+    CHECK(response_from_name(response_name(r), &back));
+    CHECK(back == r);
+  }
+  Response x;
+  CHECK(!response_from_name("loud", &x));
+}
+
+static void test_presets_match() {
+  AudioDsp::Params p;
+  CHECK(match_response(p) == Response::Normal);
+  apply_response(Response::Calm, p);
+  CHECK(p.scale == 1 && p.riseMs == 50 && p.fallMs == 500);
+  CHECK(match_response(p) == Response::Calm);
+  apply_response(Response::Lively, p);
+  CHECK(p.scale == 2 && p.riseMs == 10 && p.fallMs == 60);
+  CHECK(match_response(p) == Response::Lively);
+  apply_response(Response::Custom, p);
+  CHECK(match_response(p) == Response::Lively);
+  apply_response(Response::Normal, p);
+  p.fallMs = 126;
+  CHECK(match_response(p) == Response::Custom);
+}
+
+static void test_json_has_response_name() {
+  Settings s = default_settings();
+  CHECK(settings_to_json(s, false).find(R"("response":"normal")") != std::string::npos);
+}
+
+static void test_post_response_then_explicit() {
+  Settings s = default_settings();
+  CHECK(settings_from_json(R"({"response":"calm","audio":{"fallMs":300}})", s));
+  CHECK(s.audio.scale == 1);
+  CHECK(s.audio.riseMs == 50);
+  CHECK(s.audio.fallMs == 300);
+}
+
+static void test_sending_false_round_trip() {
+  Settings a = default_settings();
+  CHECK(a.sending);
+  a.sending = false;
+  Settings b = default_settings();
+  CHECK(settings_from_json(settings_to_json(a, false), b));
+  CHECK(!b.sending);
+}
+
+TEST_MAIN(test_round_trip_response_fields(); test_clamps_rise_fall_scale(); test_old_json_keeps_defaults();
+          test_preset_names_round_trip(); test_presets_match(); test_json_has_response_name();
+          test_post_response_then_explicit(); test_sending_false_round_trip();
+          test_wifi_request_sets_credentials(); test_wifi_request_empty_password_same_ssid_keeps_password();
           test_wifi_request_empty_password_new_ssid_is_open_network(); test_wifi_request_rejects_bad_input();
           test_defaults(); test_round_trip(); test_password_hidden_and_kept(); test_garbage_leaves_settings_unchanged();
           test_missing_keys_keep_values(); test_out_of_range_values_are_clamped(); test_unknown_filter_type_is_ignored();

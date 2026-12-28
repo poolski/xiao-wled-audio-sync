@@ -19,7 +19,15 @@ struct Settings {
   float barTrimDb[kBands];  // applied to the sent 0..255 bars, before their limit
   float noiseFloor[kBands];  // band energies measured in silence (AudioDsp::noise_measurements); 0: not measured
   float noiseLevel = 0;      // peak smoothed level in silence, for a squelch suggestion
+  bool sending = true;       // false: pause, no sync packets
 };
+
+// Bar response presets (smoothing times and scaling mode). Custom: values that match no preset.
+enum class Response { Calm, Normal, Lively, Custom };
+void apply_response(Response r, AudioDsp::Params& p);  // Custom changes nothing
+Response match_response(const AudioDsp::Params& p);
+const char* response_name(Response r);  // "calm", "normal", "lively", "custom"
+bool response_from_name(const std::string& name, Response* out);
 
 Settings default_settings();
 
