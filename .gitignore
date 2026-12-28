@@ -15,3 +15,7 @@ tests/bin/
 
 .DS_Store
 .superpowers/
+
+# Enclosure exports
+*.stl
+enclosure/out/
