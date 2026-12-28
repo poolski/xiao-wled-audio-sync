@@ -57,6 +57,7 @@ void set_flat_curve() {
 // Applies settings to the DSP and the sender. Called from the main loop only.
 void apply(const Settings& s, bool calibrating) {
   dsp.set_params(s.audio);
+  dsp.set_bar_trim_db(s.barTrimDb);
   if (!calibrating) {
     static float curve[kBins];
     build_bin_curve(s.eq, s.bandCalDb, AudioDsp::kSampleRate, curve);
@@ -178,11 +179,12 @@ void app_loop() {
 
   if (now - lastLive >= kLiveIntervalMs) {
     lastLive = now;
-    LiveFrame f;
+    static LiveFrame f;  // 2 kB: keep it off the loop task stack
     f.out = last;
     f.out.peak = livePeak;
     livePeak = false;
     dsp.band_energies(f.energy);
+    dsp.spectrum(f.spectrumRaw, f.spectrumCorrected);
     web_push_live(f);
   }
 

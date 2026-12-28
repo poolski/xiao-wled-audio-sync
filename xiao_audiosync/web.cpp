@@ -4,7 +4,9 @@
 #include <ESPAsyncWebServer.h>
 #include <WiFi.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <string>
 
 #include "app.h"
@@ -252,4 +254,17 @@ void web_push_live(const LiveFrame& f) {
   std::string out;
   serializeJson(doc, out);
   ws.textAll(out.c_str(), out.size());
+
+  if (!ws.availableForWriteAll()) return;
+  // Binary frame: kBins raw then kBins corrected magnitudes, each as dB in 0.5 dB steps (0..127.5 dB).
+  static uint8_t spec[2 * kBins];
+  auto db2 = [](float mag) {
+    const float v = mag > 1.0f ? 40.0f * std::log10(mag) : 0.0f;
+    return (uint8_t)std::clamp((int)std::lround(v), 0, 255);
+  };
+  for (int i = 0; i < kBins; i++) {
+    spec[i] = db2(f.spectrumRaw[i]);
+    spec[kBins + i] = db2(f.spectrumCorrected[i]);
+  }
+  ws.binaryAll(spec, sizeof(spec));
 }

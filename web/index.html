@@ -32,7 +32,7 @@
   label.ctl output { text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
   select { font:inherit; color:var(--text); background:#000; border:1px solid var(--line); border-radius:6px; padding:6px; }
   .eqrow { border-top:1px solid var(--line); padding:6px 0; }
-  .eqrow .head { display:flex; gap:8px; align-items:center; }
+  .eqrow .head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   .eqrow .head input[type=checkbox] { flex:0; }
   .progress { height:8px; background:#000; border-radius:4px; overflow:hidden; margin:8px 0; }
   .progress div { height:100%; width:0; background:var(--accent); transition:width .3s; }
@@ -40,6 +40,9 @@
   #peak { display:inline-block; width:10px; height:10px; border-radius:5px; background:#333; margin-left:6px; vertical-align:middle; }
   #peak.on { background:var(--accent); }
   .note { font-size:13px; }
+  #curve, #trim { touch-action:none; cursor:pointer; }
+  .eqrow .head input[type=number] { flex:1; width:0; padding:6px; }
+  .eqrow .head label { display:flex; gap:4px; align-items:center; flex:1; color:var(--dim); font-size:13px; }
 </style>
 </head>
 <body>
@@ -57,6 +60,8 @@
 
   <section id="live">
     <h2>Live</h2>
+    <canvas id="spec" height="180"></canvas>
+    <p class="dim note">Spectrum, 20 Hz – 11 kHz (the highest frequency at 22 kHz sampling). Grey: what the mic hears. Cyan: after the equalizer and calibration. Thin lines: the 16 WLED band edges.</p>
     <canvas id="bars" height="160"></canvas>
     <div class="live-info dim"><span>Volume <span id="vol">0</span><span id="peak"></span></span><span>Major peak <span id="major">–</span> Hz</span></div>
   </section>
@@ -76,8 +81,15 @@
   <section id="eq">
     <h2>Equalizer</h2>
     <canvas id="curve" height="180"></canvas>
-    <p class="dim note">Blue: equalizer. Orange: calibration. White: total. 20 Hz – 11 kHz, ±12 dB.</p>
+    <p class="dim note">Blue: equalizer. Orange: calibration. White: total. 20 Hz – 11 kHz, ±12 dB. Drag a numbered point to change the frequency and gain of a filter; use the mouse wheel on it to change Q.</p>
     <div id="eqrows"></div>
+  </section>
+
+  <section id="trims">
+    <h2>Bar trims</h2>
+    <canvas id="trim" height="180"></canvas>
+    <p class="dim note">Gain for each WLED bar that is sent, −24 to +12 dB, applied before the 255 limit. Drag a point up or down; double-click it to set 0 dB. The live bars are shown behind the points.</p>
+    <div class="row"><button id="trimreset" class="secondary" type="button">Set all to 0 dB</button><span id="triminfo" class="dim"></span></div>
   </section>
 
   <section id="cal">
@@ -201,23 +213,50 @@ function calDbAt(freq) {
   return n ? sum / n : 0;
 }
 
+// Log frequency axis, 20 Hz .. 11 kHz, shared by the EQ graph and the spectrum.
+const F_MIN = 20, F_MAX = 11000;
+const fToX = (f, w) => w * Math.log(f / F_MIN) / Math.log(F_MAX / F_MIN);
+const xToF = (x, w) => F_MIN * Math.pow(F_MAX / F_MIN, x / w);
+const EQ_DB = 12;
+const eqY = (db, h) => h / 2 - (h / 2 - 10) * Math.max(-1, Math.min(1, db / EQ_DB));
+const eqDbAtY = (y, h) => (h / 2 - y) / (h / 2 - 10) * EQ_DB;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// Frequency labels along the bottom; a label too close to the right edge is right-aligned so it is not cut off.
+function freqLabels(g, x, w, h) {
+  for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+    const t = f >= 1000 ? f / 1000 + "k" : String(f), px = x(f);
+    if (px + 2 + g.measureText(t).width > w) { g.textAlign = "end"; g.fillText(t, px - 2, h - 3); g.textAlign = "start"; }
+    else g.fillText(t, px + 2, h - 3);
+  }
+}
+
+// Calls down(x, y) on press; if it returns true, move(x, y) follows the pointer until release.
+function dragOn(c, down, move, up) {
+  let active = false;
+  c.addEventListener("pointerdown", (e) => {
+    if (!down(e.offsetX, e.offsetY)) return;
+    active = true; c.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  c.addEventListener("pointermove", (e) => { if (active) move(e.offsetX, e.offsetY); });
+  const end = () => { if (active) { active = false; if (up) up(); } };
+  c.addEventListener("pointerup", end);
+  c.addEventListener("pointercancel", end);
+}
+
 function drawCurve() {
   if (!model || !info) return;
   const { g, w, h } = fitCanvas($("curve"));
-  const fMin = 20, fMax = 11000, dbMax = 12;
-  const x = (f) => w * Math.log(f / fMin) / Math.log(fMax / fMin);
-  const y = (db) => h / 2 - (h / 2 - 4) * Math.max(-1, Math.min(1, db / dbMax));
+  const x = (f) => fToX(f, w), y = (db) => eqY(db, h), dbMax = EQ_DB;
   g.clearRect(0, 0, w, h);
   g.strokeStyle = "#333"; g.fillStyle = "#777"; g.font = "11px system-ui"; g.lineWidth = 1;
-  for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
-    g.beginPath(); g.moveTo(x(f), 0); g.lineTo(x(f), h); g.stroke();
-    g.fillText(f >= 1000 ? f / 1000 + "k" : f, x(f) + 2, h - 3);
-  }
+  for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { g.beginPath(); g.moveTo(x(f), 0); g.lineTo(x(f), h); g.stroke(); }
+  freqLabels(g, x, w, h);
   for (const db of [-12, -6, 0, 6, 12]) { g.beginPath(); g.moveTo(0, y(db)); g.lineTo(w, y(db)); g.stroke(); g.fillText(db, 2, y(db) - 2); }
   const plot = (fn, color, width) => {
     g.strokeStyle = color; g.lineWidth = width; g.beginPath();
     for (let px = 0; px <= w; px += 2) {
-      const f = fMin * Math.pow(fMax / fMin, px / w);
+      const f = xToF(px, w);
       px ? g.lineTo(px, y(fn(f))) : g.moveTo(px, y(fn(f)));
     }
     g.stroke();
@@ -226,7 +265,50 @@ function drawCurve() {
   plot(calDbAt, "#f90", 1.5);
   plot(eqDb, "#0af", 1.5);
   plot((f) => eqDb(f) + calDbAt(f), "#fff", 2);
+  g.font = "bold 11px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+  model.eq.forEach((f, i) => {
+    const hx = x(f.freq), hy = y(f.gain);
+    g.globalAlpha = f.on ? 1 : 0.4;
+    g.fillStyle = i === dragFilter ? "#fff" : "#0af";
+    g.beginPath(); g.arc(hx, hy, 9, 0, 2 * Math.PI); g.fill();
+    g.fillStyle = "#000"; g.fillText(i + 1, hx, hy + 0.5);
+  });
+  g.globalAlpha = 1; g.textAlign = "start"; g.textBaseline = "alphabetic";
 }
+
+let dragFilter = -1;
+function filterAt(px, py) {
+  const c = $("curve"), w = c.clientWidth, h = c._h;
+  let best = -1, bestD = 16;
+  model.eq.forEach((f, i) => {
+    const d = Math.hypot(fToX(f.freq, w) - px, eqY(f.gain, h) - py);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
+}
+function eqChanged(i) {
+  drawCurve();
+  if (i >= 0) $("eqrows").children[i]._sync();
+  queueSave({ eq: model.eq });
+}
+dragOn($("curve"),
+  (px, py) => { if (!model) return false; dragFilter = filterAt(px, py); drawCurve(); return dragFilter >= 0; },
+  (px, py) => {
+    const c = $("curve"), f = model.eq[dragFilter];
+    f.freq = Math.round(clamp(xToF(px, c.clientWidth), 20, 10000));
+    f.gain = Math.round(clamp(eqDbAtY(py, c._h), -12, 12) * 2) / 2;
+    eqChanged(dragFilter);
+  },
+  () => { dragFilter = -1; drawCurve(); });
+$("curve").addEventListener("wheel", (e) => {
+  if (!model) return;
+  const i = filterAt(e.offsetX, e.offsetY);
+  if (i < 0) return;
+  e.preventDefault();
+  const f = model.eq[i];
+  f.q = Math.round(clamp(f.q * (e.deltaY < 0 ? 1.1 : 1 / 1.1), 0.1, 10) * 100) / 100;
+  eqChanged(i);
+}, { passive: false });
 
 function eqRow(i) {
   const f = model.eq[i];
@@ -238,22 +320,25 @@ function eqRow(i) {
   const type = document.createElement("select");
   for (const [v, t] of TYPES) { const o = document.createElement("option"); o.value = v; o.textContent = t; type.append(o); }
   type.value = f.type;
-  const title = document.createElement("span"); title.textContent = "Filter " + (i + 1);
+  const title = document.createElement("span"); title.textContent = i + 1;
   head.append(on, title, type);
-  row.append(head);
-  const ctl = (label, min, max, step, get, set, fmt) => {
-    const l = document.createElement("label"); l.className = "ctl";
-    const r = document.createElement("input"); r.type = "range"; r.min = min; r.max = max; r.step = step; r.value = get();
-    const o = document.createElement("output");
-    const show = () => { o.textContent = fmt(get()); };
-    r.addEventListener("input", () => { set(+r.value); show(); changed(); });
-    show(); l.append(label, r, o); row.append(l);
+  const syncs = [];
+  const num = (label, min, max, step, key) => {
+    const l = document.createElement("label");
+    const n = document.createElement("input"); n.type = "number"; n.min = min; n.max = max; n.step = step;
+    syncs.push(() => { n.value = f[key]; });
+    n.addEventListener("change", () => {
+      if (n.value === "" || isNaN(+n.value)) { n.value = f[key]; return; }
+      f[key] = clamp(+n.value, min, max); n.value = f[key]; changed();
+    });
+    l.append(label, n); head.append(l);
   };
-  // Frequency slider is logarithmic: 0..1000 -> 20 Hz..10 kHz.
-  const toF = (v) => Math.round(20 * Math.pow(500, v / 1000)), fromF = (hz) => 1000 * Math.log(hz / 20) / Math.log(500);
-  ctl("Frequency", 0, 1000, 1, () => fromF(f.freq), (v) => { f.freq = toF(v); }, () => (f.freq >= 1000 ? (f.freq / 1000).toFixed(1) + "k" : f.freq));
-  ctl("Gain dB", -12, 12, 0.5, () => f.gain, (v) => { f.gain = v; }, (v) => (+v).toFixed(1));
-  ctl("Q", 0.1, 10, 0.05, () => f.q, (v) => { f.q = v; }, (v) => (+v).toFixed(2));
+  num("Hz", 20, 10000, 1, "freq");
+  num("dB", -12, 12, 0.5, "gain");
+  num("Q", 0.1, 10, 0.05, "q");
+  row.append(head);
+  row._sync = () => { for (const s of syncs) s(); on.checked = f.on; type.value = f.type; };
+  row._sync();
   const changed = () => { drawCurve(); queueSave({ eq: model.eq }); };
   on.addEventListener("change", () => { f.on = on.checked; changed(); });
   type.addEventListener("change", () => { f.type = type.value; changed(); });
@@ -304,11 +389,104 @@ function drawDeviation() {
   $("devnote").textContent = "";
 }
 
+// ---- spectrum ----
+const NBINS = 256;
+const specRaw = new Float32Array(NBINS), specCorr = new Float32Array(NBINS);
+let specTop = 60;  // dB at the top of the chart; follows the loudest bin, falls slowly
+const SPEC_RANGE = 70;
+
+function onSpectrum(buf) {
+  const a = new Uint8Array(buf);
+  if (a.length !== 2 * NBINS) return;
+  let max = 0;
+  for (let i = 1; i < NBINS; i++) {
+    specRaw[i] += 0.5 * (a[i] / 2 - specRaw[i]);
+    specCorr[i] += 0.5 * (a[NBINS + i] / 2 - specCorr[i]);
+    max = Math.max(max, specRaw[i], specCorr[i]);
+  }
+  specTop = Math.max(Math.ceil((max + 3) / 10) * 10, specTop - 0.2);
+  drawSpectrum();
+}
+
+function drawSpectrum() {
+  if (!info) return;
+  const { g, w, h } = fitCanvas($("spec"));
+  const fs = info.sampleRate;
+  const x = (f) => fToX(f, w), y = (db) => (h - 14) * (specTop - db) / SPEC_RANGE;
+  g.clearRect(0, 0, w, h);
+  g.font = "11px system-ui"; g.lineWidth = 1;
+  g.strokeStyle = "#1e2a30";
+  for (const [from] of info.bandBins.slice(1)) { const bx = x(from * fs / 512); g.beginPath(); g.moveTo(bx, 0); g.lineTo(bx, h - 14); g.stroke(); }
+  g.strokeStyle = "#333"; g.fillStyle = "#777";
+  freqLabels(g, x, w, h);
+  for (let db = Math.floor(specTop / 10) * 10; db > specTop - SPEC_RANGE; db -= 10) { g.beginPath(); g.moveTo(0, y(db)); g.lineTo(w, y(db)); g.stroke(); g.fillText(db + " dB", 2, y(db) + 11); }
+  const line = (arr, color) => {
+    g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
+    for (let i = 1; i < NBINS; i++) {
+      const px = x(i * fs / 512), py = Math.min(h - 14, y(arr[i]));
+      i > 1 ? g.lineTo(px, py) : g.moveTo(px, py);
+    }
+    g.stroke();
+  };
+  line(specRaw, "#888");
+  line(specCorr, "#0dd");
+}
+
+// ---- bar trims ----
+const TRIM_MIN = -24, TRIM_MAX = 12;
+const trimY = (db, h) => 10 + (h - 20) * (TRIM_MAX - db) / (TRIM_MAX - TRIM_MIN);
+const trimDbAtY = (y, h) => TRIM_MAX - (y - 10) / (h - 20) * (TRIM_MAX - TRIM_MIN);
+let dragBand = -1;
+
+function drawTrim() {
+  if (!model) return;
+  const { g, w, h } = fitCanvas($("trim"));
+  const bw = w / BANDS;
+  g.clearRect(0, 0, w, h);
+  lastBands.forEach((v, i) => {
+    const bh = (h - 2) * v / 255;
+    g.fillStyle = `hsla(${200 - i * 12}, 90%, 55%, 0.25)`;
+    g.fillRect(i * bw + 2, h - bh, bw - 4, bh);
+  });
+  g.strokeStyle = "#333"; g.fillStyle = "#777"; g.font = "11px system-ui"; g.lineWidth = 1;
+  for (const db of [12, 0, -12, -24]) {
+    g.beginPath(); g.moveTo(0, trimY(db, h)); g.lineTo(w, trimY(db, h)); g.stroke();
+    g.fillText(db, 2, trimY(db, h) - 2);
+  }
+  g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.beginPath();
+  model.trim.forEach((db, i) => { const px = (i + 0.5) * bw, py = trimY(db, h); i ? g.lineTo(px, py) : g.moveTo(px, py); });
+  g.stroke();
+  g.textAlign = "center";
+  model.trim.forEach((db, i) => {
+    const px = (i + 0.5) * bw, py = trimY(db, h);
+    g.fillStyle = i === dragBand ? "#fff" : (db === 0 ? "#888" : "#fc0");
+    g.beginPath(); g.arc(px, py, 6, 0, 2 * Math.PI); g.fill();
+    if (db !== 0 || i === dragBand) { g.fillStyle = "#ddd"; g.fillText(db.toFixed(1), px, py > 24 ? py - 10 : py + 18); }
+  });
+  g.textAlign = "start";
+}
+
+function trimChanged() { drawTrim(); queueSave({ trim: model.trim }); }
+const bandAtX = (px) => clamp(Math.floor(px / ($("trim").clientWidth / BANDS)), 0, BANDS - 1);
+dragOn($("trim"),
+  (px, py) => { if (!model) return false; dragBand = bandAtX(px); trimSet(py); return true; },
+  (px, py) => trimSet(py),
+  () => { dragBand = -1; drawTrim(); });
+function trimSet(py) {
+  model.trim[dragBand] = Math.round(clamp(trimDbAtY(py, $("trim")._h), TRIM_MIN, TRIM_MAX) * 2) / 2;
+  trimChanged();
+}
+$("trim").addEventListener("dblclick", (e) => { if (!model) return; model.trim[bandAtX(e.offsetX)] = 0; trimChanged(); });
+$("trimreset").addEventListener("click", () => { model.trim.fill(0); trimChanged(); });
+
 function connectLive() {
   const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
   ws.onmessage = (ev) => {
+    if (ev.data instanceof ArrayBuffer) { onSpectrum(ev.data); return; }
     const m = JSON.parse(ev.data);
     lastBands = m.b;
+    drawTrim();
     m.e.forEach((e, i) => { energyAvg[i] += AVG_ALPHA * (e - energyAvg[i]); });
     $("vol").textContent = Math.round(m.v);
     $("major").textContent = m.f;
@@ -428,11 +606,12 @@ $("wifi-form").onsubmit = async (ev) => {
 async function init() {
   info = await api("/api/info");
   model = await api("/api/settings");
-  loadAudio(); loadEq();
+  if (!Array.isArray(model.trim) || model.trim.length !== BANDS) model.trim = new Array(BANDS).fill(0);
+  loadAudio(); loadEq(); drawTrim();
   connectLive();
   pollCal().catch(() => {});
 }
-window.addEventListener("resize", () => { drawCurve(); drawBars(); drawDeviation(); });
+window.addEventListener("resize", () => { drawCurve(); drawBars(); drawDeviation(); drawTrim(); drawSpectrum(); });
 init().catch((e) => console.error(e));
 refreshStatus();
 setInterval(refreshStatus, 2000);
