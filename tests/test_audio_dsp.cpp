@@ -206,7 +206,18 @@ static void test_spectrum_shows_raw_and_corrected_bins() {
   CHECK_NEAR(corr[100], raw[100], 1e-6);
 }
 
-TEST_MAIN(test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
+static void test_spectrum_shows_signal_below_squelch() {
+  AudioDsp dsp;  // squelch 10: a 1000 Hz sine of amplitude 5 stays below it
+  feed_sine(dsp, 1000.0f, 5.0f, 50);
+  AudioDsp::Output o = dsp.output();
+  for (int i = 0; i < kBands; i++) CHECK(o.bands[i] == 0);
+  float raw[kBins], corr[kBins];
+  dsp.spectrum(raw, corr);
+  CHECK(raw[23] > 10.0f * raw[100]);
+  CHECK(raw[23] > 1.0f);
+}
+
+TEST_MAIN(test_spectrum_shows_signal_below_squelch(); test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
           test_spectrum_shows_raw_and_corrected_bins();
           test_current_band_energies_follow_last_block();
           test_pink_reference_matches_chain();

@@ -69,7 +69,8 @@ class AudioDsp {
   float buf_[kBlock];
   float re_[kBlock];
   float im_[kBlock];
-  float mag_[kBins] = {};
+  float mag_[kBins] = {};   // FFT magnitudes as WLED uses them: zero while the noise gate is closed
+  float spec_[kBins] = {};  // FFT magnitudes always, for the live spectrum
 
   // runMicFilter state
   float lastVals_[2] = {0, 0};

@@ -109,8 +109,8 @@ void AudioDsp::set_bar_trim_db(const float trimDb[kBands]) {
 void AudioDsp::spectrum(float raw[kBins], float corrected[kBins]) const {
   std::lock_guard<std::mutex> lock(mutex_);
   for (int i = 0; i < kBins; i++) {
-    raw[i] = mag_[i];
-    corrected[i] = mag_[i] * curve_[i];
+    raw[i] = spec_[i];
+    corrected[i] = spec_[i] * curve_[i];
   }
 }
 
@@ -207,7 +207,8 @@ void AudioDsp::mic_filter(float* s, int n) {
 void AudioDsp::fft_and_bands() {
   const unsigned long now = (unsigned long)nowMs_;
 
-  if (sampleAvg_ > 0.25f) {
+  // WLED skips the FFT while the noise gate is closed; it runs here anyway for the live spectrum.
+  {
     float sum = 0;
     for (int i = 0; i < kBlock; i++) sum += buf_[i];
     const float mean = sum / kBlock;
@@ -216,11 +217,16 @@ void AudioDsp::fft_and_bands() {
       im_[i] = 0.0f;
     }
     fft(re_, im_, kBlock);
+    spec_[0] = 0;
+    for (int i = 1; i < kBins; i++) spec_[i] = std::sqrt(re_[i] * re_[i] + im_[i] * im_[i]);
+  }
+
+  if (sampleAvg_ > 0.25f) {
     mag_[0] = 0;
     fftMajorPeak_ = 0;
     fftMagnitude_ = 0;
     for (int i = 1; i < kBins; i++) {
-      mag_[i] = std::sqrt(re_[i] * re_[i] + im_[i] * im_[i]);
+      mag_[i] = spec_[i];
       if (mag_[i] > fftMagnitude_) {
         fftMagnitude_ = mag_[i];
         fftMajorPeak_ = (float)(i * (kSampleRateInt / kBlock));
