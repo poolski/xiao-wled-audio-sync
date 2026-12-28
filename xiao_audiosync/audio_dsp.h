@@ -1,0 +1,100 @@
+// WLED AudioReactive sound processing (sender side), ported from WLED v16.0.1, with a
+// spectrum EQ applied to the FFT bins before the 16-band mapping.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+
+#include "eq.h"
+
+class AudioDsp {
+ public:
+  static constexpr int kBlock = 512;
+  static constexpr float kSampleRate = 22050.0f;
+
+  struct Params {
+    uint8_t squelch = 10;
+    uint8_t gain = 60;
+    uint8_t agcMode = 1;  // 0 off, 1 normal, 2 vivid, 3 lazy
+    uint8_t inputLevel = 128;
+  };
+
+  // Values as WLED's transmitAudioData() would send them.
+  struct Output {
+    float sampleRaw;
+    float sampleSmth;
+    bool peak;
+    uint8_t bands[kBands];
+    float fftMagnitude;
+    float fftMajorPeak;
+  };
+
+  AudioDsp();
+
+  void set_params(const Params& p);
+  void set_eq_curve(const float curve[kBins]);
+
+  // samples: I2S 32-bit value / 65536 (16-bit range, fractional bits kept, as WLED's I2SSource).
+  void process_block(const float* samples, size_t n);
+
+  // Returns the latest values and clears the peak flag (WLED resets it after each send).
+  Output output();
+
+  // Mean of each sent band value since the last reset; used for calibration.
+  void band_averages(float out[kBands]) const;
+  void reset_band_averages();
+
+ private:
+  void mic_filter(float* buf, int n);
+  void get_sample();
+  void agc_avg(unsigned long timeMs);
+  void fft_and_bands();
+  void post_process(bool noiseGateOpen);
+
+  mutable std::mutex mutex_;
+  Params params_;
+  float curve_[kBins];
+
+  float window_[kBlock];
+  float buf_[kBlock];
+  float re_[kBlock];
+  float im_[kBlock];
+  float mag_[kBins];
+
+  // runMicFilter state
+  float lastVals_[2] = {0, 0};
+  float lowfilt_ = 0;
+
+  // getSample / agcAvg state
+  float micDataReal_ = 0;
+  double micLev_ = 0;
+  float expAdjF_ = 0;
+  float sampleReal_ = 0;
+  int16_t sampleRaw_ = 0;
+  float sampleAvg_ = 0;
+  double sampleMax_ = 0;
+  float multAgc_ = 1;
+  float sampleAgc_ = 0;
+  int16_t rawSampleAgc_ = 0;
+  double controlIntegrated_ = 0;
+  int lastSoundAgc_ = -1;
+  unsigned long agcLastTime_ = 0;
+
+  // FFT results
+  float fftCalc_[kBands] = {};
+  float fftAvg_[kBands] = {};
+  uint8_t fftResult_[kBands] = {};
+  float fftMajorPeak_ = 1;
+  float fftMagnitude_ = 0.001f;
+  float myMagnitude_ = 0.001f;
+
+  // peaks and time
+  bool udpSamplePeak_ = false;
+  unsigned long timeOfPeak_ = 0;
+  double nowMs_ = 0;
+  double loopRemainderMs_ = 0;
+
+  // calibration
+  double bandSum_[kBands] = {};
+  unsigned long bandCount_ = 0;
+};
