@@ -1,4 +1,4 @@
-// Wi-Fi station + setup AP ("keni-audio-setup", captive portal) + mDNS, driven by NetPolicy.
+// Wi-Fi station + setup AP ("Xiao Audio Sync", captive portal) + mDNS, driven by NetPolicy.
 #pragma once
 #include <mutex>
 #include <string>
@@ -6,7 +6,7 @@
 #include "net_policy.h"
 #include "settings.h"
 
-constexpr const char* kSetupApSsid = "keni-audio-setup";
+constexpr const char* kSetupApSsid = "Xiao Audio Sync";
 
 // settings is read under lock on every net_loop(); it must outlive the network code.
 void net_begin(const Settings& settings, std::mutex& lock);
