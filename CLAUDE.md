@@ -198,9 +198,10 @@ Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{sq
   `.superpowers/sdd/xiao-audio-sync-sender/progress.md` (git-ignored).
 - Tasks 1-8 of the plan are done, plus extras (trims, spectrum, graphical EQ, integer FFT, step UI,
   silence measurement).
-- Branch `usability` (from `audio-sync-sender`): plan `plans/xiao-audio-sync-usability`, spec
-  `specs/xiao-audio-sync-usability`, ledger `.superpowers/sdd/xiao-audio-sync-usability/progress.md`.
-  Phase 1 (tasks 1-8), adaptive balance (12-13) and phase 2 (MQTT, 9-11) are done. Next: final review.
+- Usability work (plan `plans/xiao-audio-sync-usability`, specs `specs/xiao-audio-sync-usability` and
+  `specs/xiao-audio-sync-adaptive-balance`) is merged into `audio-sync-sender`: tasks 1-13 and the final
+  review fixes. Deferred minors: a restore keeps the MQTT password with a new host; the MQTT prefix accepts
+  `+`, `#`, `/`; balance levels are not reset when the balance is turned off.
 - Open:
   - Test with a real Brainboard in Sync Receive mode (needs Kyrill's OK; board must be on the XIAO's
     subnet). WLED-side unicast is untested.
