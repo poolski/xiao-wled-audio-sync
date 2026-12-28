@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace {
@@ -39,7 +40,7 @@ bool parse_number(const std::string& s, double* out) {
   if (s.empty()) return false;
   char* end = nullptr;
   *out = std::strtod(s.c_str(), &end);
-  return end && *end == '\0';
+  return end && *end == '\0' && std::isfinite(*out);
 }
 }  // namespace
 
@@ -103,7 +104,8 @@ std::vector<HaMessage> ha_discovery(const std::string& host, const std::string& 
   return out;
 }
 
-CmdResult apply_ha_command(const std::string& topic, const std::string& payload, const std::string& host, Settings& s) {
+CmdResult apply_ha_command(const std::string& topic, const std::string& payload, const std::string& host, Settings& s,
+                           bool retained) {
   const std::string head = host + "/", tail = "/set";
   if (topic.size() <= head.size() + tail.size() || topic.compare(0, head.size(), head) != 0 ||
       topic.compare(topic.size() - tail.size(), tail.size(), tail) != 0)
@@ -113,6 +115,7 @@ CmdResult apply_ha_command(const std::string& topic, const std::string& payload,
   for (const Entity& x : kEntities)
     if (id == x.id) e = &x;
   if (!e || !has_command(*e)) return CmdResult::Unknown;
+  if (retained) return CmdResult::Invalid;
 
   if (id == "restart") return CmdResult::Restart;
   if (id == "sending") {

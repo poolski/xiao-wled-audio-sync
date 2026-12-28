@@ -25,8 +25,10 @@ const char* ha_agc_name(uint8_t agcMode);                                // off,
 enum class CmdResult { Ok, Restart, Unknown, Invalid };
 
 // Applies a message on <host>/<entity>/set to s. Unknown: not a command topic of this device.
-// Invalid: a known topic with a payload it cannot use; s is unchanged.
-CmdResult apply_ha_command(const std::string& topic, const std::string& payload, const std::string& host, Settings& s);
+// Invalid: a known topic with a payload it cannot use, or a retained message; s is unchanged. Retained
+// commands are refused: the broker would send them again at each connect (a retained restart = a loop).
+CmdResult apply_ha_command(const std::string& topic, const std::string& payload, const std::string& host, Settings& s,
+                           bool retained = false);
 
 // "Music playing": on after sound for 3 s without a break, off after quiet for offDelayS without a break.
 // volume is the smoothed volume after the squelch gate and the gain (0 while the gate is closed); sound is

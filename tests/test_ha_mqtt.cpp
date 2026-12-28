@@ -163,7 +163,25 @@ static void test_music_short_quiet_keeps_on() {
   CHECK(m.playing());
 }
 
-TEST_MAIN(test_discovery_has_all_entities(); test_discovery_payload_fields(); test_cmd_sending_off();
+static void test_cmd_retained_ignored() {
+  Settings s = default_settings();
+  CHECK(apply_ha_command("xiao-audio-sync/restart/set", "PRESS", kHost, s, true) == CmdResult::Invalid);
+  CHECK(apply_ha_command("xiao-audio-sync/sending/set", "OFF", kHost, s, true) == CmdResult::Invalid);
+  CHECK(s.sending);
+  CHECK(apply_ha_command("xiao-audio-sync/restart/set", "PRESS", kHost, s, false) == CmdResult::Restart);
+}
+
+static void test_cmd_gain_not_finite() {
+  Settings s = default_settings();
+  const uint8_t gain = s.audio.gain;
+  CHECK(apply_ha_command("xiao-audio-sync/gain/set", "nan", kHost, s) == CmdResult::Invalid);
+  CHECK(apply_ha_command("xiao-audio-sync/gain/set", "inf", kHost, s) == CmdResult::Invalid);
+  CHECK(apply_ha_command("xiao-audio-sync/squelch/set", "-nan", kHost, s) == CmdResult::Invalid);
+  CHECK(s.audio.gain == gain);
+}
+
+TEST_MAIN(test_cmd_retained_ignored(); test_cmd_gain_not_finite();
+          test_discovery_has_all_entities(); test_discovery_payload_fields(); test_cmd_sending_off();
           test_cmd_response_calm(); test_cmd_gain_clamps(); test_cmd_agc_vivid(); test_cmd_restart();
           test_cmd_unknown_topic(); test_cmd_invalid_payload(); test_music_on_after_3s();
           test_music_stays_off_on_short_burst(); test_music_off_after_delay(); test_music_short_quiet_keeps_on();)
