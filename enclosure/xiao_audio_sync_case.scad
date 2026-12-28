@@ -1,7 +1,9 @@
 // Xiao Audio Sync enclosure: base, lid and fit-test coupon for the XIAO ESP32-C5 and the INMP441 breakout.
 // Render one part with: openscad -o out.stl -D 'part="base"' xiao_audio_sync_case.scad
-// Parts: coupon, base, lid, assembly. Checks (must render empty): check_coupon, check_mic, check_xiao, check_lid.
-part = "assembly";
+// Parts: coupon, base, lid, assembly. Checks (must render empty): check_coupon, check_mic, check_xiao,
+// check_usb, check_cable, check_lid.
+part = "assembly";  // [coupon, base, lid, assembly]
+show_boards = true; // board models in the assembly; turn off before exporting (STL/3MF)
 
 $fn = 64;
 eps = 0.01;
@@ -258,8 +260,10 @@ if (part == "lid") translate([0, 0, lid_t]) rotate([180, 0, 0]) lid();  // outsi
 if (part == "assembly") {
   base();
   %translate([0, 0, 10]) lid_placed();
-  color("darkgreen") xiao_place() xiao_board();
-  color("royalblue") mic_place() translate([0, 0, eps]) mic_board();
+  if (show_boards) {
+    color("darkgreen") xiao_place() xiao_board();
+    color("royalblue") mic_place() translate([0, 0, eps]) mic_board();
+  }
 }
 if (part == "check_mic") intersection() { base(); mic_place() translate([0, 0, eps]) mic_board(); }
 if (part == "check_cable") intersection() { base(); antenna_cable(); }
