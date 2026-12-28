@@ -114,6 +114,8 @@ std::string settings_to_json(const Settings& s, bool includePassword) {
   doc["audio"]["riseMs"] = s.audio.riseMs;
   doc["audio"]["fallMs"] = s.audio.fallMs;
   doc["audio"]["scale"] = s.audio.scale;
+  doc["audio"]["balance"] = s.audio.balance;
+  doc["audio"]["balanceS"] = s.audio.balanceS;
   doc["response"] = response_name(match_response(s.audio));
   doc["sending"] = s.sending;
   JsonArray eq = doc["eq"].to<JsonArray>();
@@ -164,6 +166,8 @@ bool settings_from_json(const std::string& json, Settings& inOut) {
   read_clamped(audio["riseMs"], s.audio.riseMs, 10, 500);
   read_clamped(audio["fallMs"], s.audio.fallMs, 50, 2000);
   read_clamped(audio["scale"], s.audio.scale, 0, 3);
+  read_clamped(audio["balance"], s.audio.balance, 0, 100);
+  read_clamped(audio["balanceS"], s.audio.balanceS, 5, 60);
 
   if (doc["eq"].is<JsonArrayConst>()) {
     int i = 0;

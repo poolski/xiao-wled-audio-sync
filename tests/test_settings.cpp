@@ -337,7 +337,27 @@ static void test_reset_full() {
   CHECK(same(reset_settings(configured(), false), default_settings()));
 }
 
-TEST_MAIN(test_export_has_no_wifi_or_passwords(); test_import_keeps_network(); test_import_applies_rest();
+static void test_balance_round_trip_and_clamp() {
+  Settings s = default_settings();
+  CHECK(settings_from_json(R"({"audio":{"balance":70,"balanceS":20}})", s));
+  Settings b = default_settings();
+  CHECK(settings_from_json(settings_to_json(s, false), b));
+  CHECK(b.audio.balance == 70 && b.audio.balanceS == 20);
+  CHECK(settings_from_json(R"({"audio":{"balance":150,"balanceS":2}})", s));
+  CHECK(s.audio.balance == 100 && s.audio.balanceS == 5);
+  CHECK(settings_from_json(R"({"audio":{"balanceS":99}})", s));
+  CHECK(s.audio.balanceS == 60);
+}
+
+static void test_old_json_keeps_balance_off() {
+  Settings s = default_settings();
+  CHECK(settings_from_json(R"({"audio":{"squelch":10,"gain":60,"agc":1,"inputLevel":128,"riseMs":17}})", s));
+  CHECK(s.audio.balance == 0);
+  CHECK(s.audio.balanceS == 15);
+}
+
+TEST_MAIN(test_balance_round_trip_and_clamp(); test_old_json_keeps_balance_off();
+          test_export_has_no_wifi_or_passwords(); test_import_keeps_network(); test_import_applies_rest();
           test_import_clamps(); test_import_bad_json_is_rejected(); test_reset_keep_network(); test_reset_full();
           test_round_trip_response_fields(); test_clamps_rise_fall_scale(); test_old_json_keeps_defaults();
           test_preset_names_round_trip(); test_presets_match(); test_json_has_response_name();
