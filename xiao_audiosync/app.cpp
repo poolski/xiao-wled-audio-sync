@@ -30,6 +30,9 @@ std::atomic<bool> calResetRequest{false};
 
 volatile uint32_t blocks = 0;
 volatile uint32_t lastBlockUs = 0;
+// per stat window: block time sum and max, longest main loop gap
+volatile uint32_t blockUsSum = 0, blockUsMax = 0, blockCountWin = 0;
+uint32_t loopGapMaxUs = 0;
 
 void audio_task(void*) {
   static float block[AudioDsp::kBlock];
@@ -38,6 +41,9 @@ void audio_task(void*) {
     const uint32_t t0 = micros();
     dsp.process_block(block, AudioDsp::kBlock);
     lastBlockUs = micros() - t0;
+    blockUsSum = blockUsSum + lastBlockUs;
+    if (lastBlockUs > blockUsMax) blockUsMax = lastBlockUs;
+    blockCountWin = blockCountWin + 1;
     blocks = blocks + 1;
   }
 }
@@ -140,6 +146,10 @@ void app_begin() {
 void app_loop() {
   static uint32_t lastSend = 0, lastLive = 0, lastLog = 0;
   static bool livePeak = false;
+  static uint32_t lastLoopUs = 0, sentAtLog = 0;
+  const uint32_t nowUs = micros();
+  if (lastLoopUs && nowUs - lastLoopUs > loopGapMaxUs) loopGapMaxUs = nowUs - lastLoopUs;
+  lastLoopUs = nowUs;
   static AudioDsp::Output last{};
 
   net_loop();
@@ -178,7 +188,14 @@ void app_loop() {
 
   if (now - lastLog >= 5000) {
     lastLog = now;
-    Serial.printf("stat: blocks %u, dsp %u us/block (budget 23220), sent %u, heap %u\n", (unsigned)blocks,
-                  (unsigned)lastBlockUs, (unsigned)sync_sender_packets_sent(), (unsigned)ESP.getFreeHeap());
+    const uint32_t sent = sync_sender_packets_sent(), n = blockCountWin ? blockCountWin : 1;
+    Serial.printf("stat: blocks %u, dsp avg %u max %u us (budget 23220), loop gap max %u us, sent %u (+%u), heap %u\n",
+                  (unsigned)blockCountWin, (unsigned)(blockUsSum / n), (unsigned)blockUsMax, (unsigned)loopGapMaxUs,
+                  (unsigned)sent, (unsigned)(sent - sentAtLog), (unsigned)ESP.getFreeHeap());
+    sentAtLog = sent;
+    blockUsSum = 0;
+    blockUsMax = 0;
+    blockCountWin = 0;
+    loopGapMaxUs = 0;
   }
 }
