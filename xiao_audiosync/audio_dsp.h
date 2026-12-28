@@ -40,8 +40,11 @@ class AudioDsp {
   // Returns the latest values and clears the peak flag (WLED resets it after each send).
   Output output();
 
-  // Mean of each sent band value since the last reset; used for calibration.
-  void band_averages(float out[kBands]) const;
+  // Calibration measurements since the last reset_band_averages():
+  // mean linear energy per band (band sums after the mapping, before pink factors, gain, AGC and
+  // scaling; only blocks with the noise gate open count), and the largest raw input sample.
+  void band_energy_averages(float out[kBands]) const;
+  float input_peak() const;
   void reset_band_averages();
 
  private:
@@ -97,4 +100,5 @@ class AudioDsp {
   // calibration
   double bandSum_[kBands] = {};
   unsigned long bandCount_ = 0;
+  float inputPeak_ = 0;
 };

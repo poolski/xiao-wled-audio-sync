@@ -114,21 +114,28 @@ AudioDsp::Output AudioDsp::output() {
   return o;
 }
 
-void AudioDsp::band_averages(float out[kBands]) const {
+void AudioDsp::band_energy_averages(float out[kBands]) const {
   std::lock_guard<std::mutex> lock(mutex_);
   for (int b = 0; b < kBands; b++) out[b] = bandCount_ ? (float)(bandSum_[b] / bandCount_) : 0.0f;
+}
+
+float AudioDsp::input_peak() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return inputPeak_;
 }
 
 void AudioDsp::reset_band_averages() {
   std::lock_guard<std::mutex> lock(mutex_);
   std::fill(bandSum_, bandSum_ + kBands, 0.0);
   bandCount_ = 0;
+  inputPeak_ = 0;
 }
 
 void AudioDsp::process_block(const float* samples, size_t n) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (n != (size_t)kBlock) return;
   std::memcpy(buf_, samples, sizeof(buf_));
+  for (int i = 0; i < kBlock; i++) inputPeak_ = std::max(inputPeak_, std::fabs(buf_[i]));
 
   // FFTcode(): band-pass the samples, then take the block's peak as the mic level.
   mic_filter(buf_, kBlock);
@@ -157,8 +164,6 @@ void AudioDsp::process_block(const float* samples, size_t n) {
   if (agc) myMagnitude_ *= multAgc_;
   if (volumeSmth < 1) myMagnitude_ = 0.001f;
 
-  for (int b = 0; b < kBands; b++) bandSum_[b] += fftResult_[b];
-  bandCount_++;
 }
 
 // runMicFilter(): FIR high-cut (~20 kHz) and IIR low-cut (~90 Hz).
@@ -215,7 +220,9 @@ void AudioDsp::fft_and_bands() {
       float sum = 0;
       for (int i = r[b].from; i <= r[b].to; i++) sum += mag_[i] * curve_[i];
       fftCalc_[b] = sum * 0.0625f * r[b].factor;
+      bandSum_[b] += fftCalc_[b];
     }
+    bandCount_++;
   } else {
     for (int b = 0; b < kBands; b++) {
       fftCalc_[b] *= 0.85f;

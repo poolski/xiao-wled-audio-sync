@@ -4,6 +4,7 @@
 
 #include "audio_dsp.h"
 #include "check.h"
+#include "pink_noise.h"
 
 static constexpr float kPi = 3.14159265358979f;
 
@@ -70,15 +71,40 @@ static void test_eq_boost_raises_band_but_not_peak_data() {
   CHECK_NEAR(b.fftMagnitude, a.fftMagnitude, 1e-3);
 }
 
-static void test_band_averages_follow_signal() {
+static void test_band_energies_follow_signal() {
   AudioDsp dsp;
   feed_sine(dsp, 1000.0f, 3276.8f, 50);
   dsp.reset_band_averages();
   feed_sine(dsp, 1000.0f, 3276.8f, 50);
   float avg[kBands];
-  dsp.band_averages(avg);
-  CHECK(avg[7] > 1.0f);
-  CHECK(avg[7] > avg[0]);
+  dsp.band_energy_averages(avg);
+  CHECK(avg[7] > 100.0f * avg[0]);
+  CHECK(avg[7] > avg[6] && avg[7] > avg[8]);
+}
+
+static void test_band_energies_are_linear_and_ignore_gain() {
+  AudioDsp a, b;
+  AudioDsp::Params p;
+  p.agcMode = 0;
+  p.gain = 5;
+  b.set_params(p);  // different gain and AGC must not change the energies
+  feed_sine(a, 1000.0f, 1000.0f, 60);
+  feed_sine(b, 2000.0f * 0.5f, 2000.0f, 60);  // same frequency, double amplitude
+  float ea[kBands], eb[kBands];
+  a.band_energy_averages(ea);
+  b.band_energy_averages(eb);
+  CHECK_NEAR(eb[7] / ea[7], 2.0, 0.05);
+}
+
+static void test_input_peak_tracks_raw_samples() {
+  AudioDsp dsp;
+  feed_sine(dsp, 1000.0f, 1000.0f, 5);
+  dsp.reset_band_averages();
+  feed_sine(dsp, 1000.0f, 32500.0f, 5);
+  CHECK(dsp.input_peak() > 32000.0f);
+  dsp.reset_band_averages();
+  feed_sine(dsp, 1000.0f, 1000.0f, 5);
+  CHECK_NEAR(dsp.input_peak(), 1000.0, 1.0);
 }
 
 static void test_concurrent_eq_updates_are_safe() {
@@ -102,6 +128,28 @@ static void test_concurrent_eq_updates_are_safe() {
   CHECK(loudest_band(o) == 7);
 }
 
-TEST_MAIN(test_1khz_sine_peaks_in_band_7(); test_silence_gives_zero_output();
-          test_eq_boost_raises_band_but_not_peak_data(); test_band_averages_follow_signal();
+// The table in eq.cpp must match what this chain produces for pink noise (other seed and level than
+// tools/gen_pink_reference.cpp), otherwise calibration would correct towards a wrong target.
+static void test_pink_reference_matches_chain() {
+  const std::vector<float> pink = make_pink_noise((size_t)(60 * AudioDsp::kSampleRate), 900.0f, 7);
+  AudioDsp dsp;
+  bool reset = false;
+  for (size_t i = 0; i + AudioDsp::kBlock <= pink.size(); i += AudioDsp::kBlock) {
+    if (!reset && i > 2 * AudioDsp::kSampleRate) {
+      dsp.reset_band_averages();
+      reset = true;
+    }
+    dsp.process_block(&pink[i], AudioDsp::kBlock);
+  }
+  float e[kBands];
+  dsp.band_energy_averages(e);
+  double mean = 0;
+  for (float v : e) mean += 20 * std::log10(v) / kBands;
+  for (int b = 0; b < kBands; b++) CHECK_NEAR(20 * std::log10(e[b]) - mean, pink_reference_db()[b], 0.5);
+}
+
+TEST_MAIN(test_pink_reference_matches_chain();
+          test_1khz_sine_peaks_in_band_7(); test_silence_gives_zero_output();
+          test_eq_boost_raises_band_but_not_peak_data(); test_band_energies_follow_signal();
+          test_band_energies_are_linear_and_ignore_gain(); test_input_peak_tracks_raw_samples();
           test_concurrent_eq_updates_are_safe();)

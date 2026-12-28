@@ -15,6 +15,10 @@ constexpr BandRange kBandRanges[kBands] = {
     {70, 86, 1.0f},   {86, 104, 1.0f},  {104, 165, 0.88f}, {165, 215, 0.70f},
 };
 
+constexpr float kPinkReferenceDb[kBands] = {-5.39f, -4.62f, -1.21f, -2.43f, -1.52f, -2.91f, 0.65f, 0.60f,
+                                            -0.31f, 2.16f,  1.62f,  1.61f,  1.37f,  0.99f,  7.76f, 1.62f};
+constexpr float kClipLevel = 32000.0f;
+
 struct Biquad {
   double b0, b1, b2, a0, a1, a2;
 };
@@ -41,6 +45,8 @@ Biquad design(const EqFilter& f, float sampleRate) {
 
 const BandRange* band_ranges() { return kBandRanges; }
 
+const float* pink_reference_db() { return kPinkReferenceDb; }
+
 float filter_magnitude(const EqFilter& f, float freqHz, float sampleRate) {
   const Biquad q = design(f, sampleRate);
   const std::complex<double> z1 = std::polar(1.0, -2.0 * kPi * freqHz / sampleRate);
@@ -65,19 +71,20 @@ void build_bin_curve(const EqFilter filters[kEqFilters], const float bandCalDb[k
       }
     }
     const float calDb = calCount ? calSum / calCount : 0.0f;
-    out[i] = gain * std::pow(10.0f, 2.0f * calDb / 20.0f);
+    out[i] = gain * std::pow(10.0f, calDb / 20.0f);
   }
 }
 
-CalResult compute_calibration(const float measuredBandAvg[kBands], float outBandCalDb[kBands]) {
+CalResult compute_calibration(const float measuredBandEnergy[kBands], float inputPeak, float outBandCalDb[kBands]) {
+  if (inputPeak >= kClipLevel) return CalResult::Clipping;
   float db[kBands];
   float mean = 0.0f;
   for (int b = 0; b < kBands; b++) {
-    if (measuredBandAvg[b] < 1.0f) return CalResult::TooQuiet;
-    if (measuredBandAvg[b] >= 254.0f) return CalResult::Clipping;
-    db[b] = 20.0f * std::log10(measuredBandAvg[b]);
+    if (measuredBandEnergy[b] < 1.0f) return CalResult::TooQuiet;
+    db[b] = 20.0f * std::log10(measuredBandEnergy[b]);
     mean += db[b] / kBands;
   }
-  for (int b = 0; b < kBands; b++) outBandCalDb[b] = std::clamp(mean - db[b], -kMaxCalDb, kMaxCalDb);
+  for (int b = 0; b < kBands; b++)
+    outBandCalDb[b] = std::clamp(kPinkReferenceDb[b] - (db[b] - mean), -kMaxCalDb, kMaxCalDb);
   return CalResult::Ok;
 }
