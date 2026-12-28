@@ -78,6 +78,7 @@ void handle_status(AsyncWebServerRequest* req) {
   doc["state"] = state_name(net_state());
   doc["ip"] = net_ip();
   doc["ap"] = net_ap_running();
+  doc["radioMode"] = (int)WiFi.getMode();  // 1 station, 2 AP, 3 both
   doc["apSsid"] = kSetupApSsid;
   if (WiFi.status() == WL_CONNECTED) {
     doc["rssi"] = WiFi.RSSI();
