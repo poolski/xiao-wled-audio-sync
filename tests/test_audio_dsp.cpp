@@ -279,7 +279,137 @@ static void test_noise_measurements_match_band_energy_scale() {
   for (int b = 0; b < kBands; b++) CHECK_NEAR(noise[b] / e[b], 1.0, 0.01);
 }
 
-TEST_MAIN(test_noise_measurements_work_below_squelch(); test_noise_measurements_match_band_energy_scale();
+static AudioDsp::Params quiet_params() {
+  AudioDsp::Params q;  // AGC off, low gain: keep the bars below the 255 ceiling
+  q.agcMode = 0;
+  q.gain = 1;
+  return q;
+}
+
+static void feed_pink(AudioDsp& dsp, float seconds, float amplitude, unsigned seed) {
+  const std::vector<float> pink = make_pink_noise((size_t)(seconds * AudioDsp::kSampleRate), amplitude, seed);
+  for (size_t i = 0; i + AudioDsp::kBlock <= pink.size(); i += AudioDsp::kBlock) dsp.process_block(&pink[i], AudioDsp::kBlock);
+}
+
+// Defaults must keep WLED's fixed factors: rise 0.75 new / 0.25 old, fall (decayTime 1400) 0.83 old.
+static void test_default_keep_factors() {
+  AudioDsp dsp;
+  CHECK_NEAR(dsp.riseKeep(), 0.25, 0.01);
+  CHECK_NEAR(dsp.fallKeep(), 0.83, 0.01);
+}
+
+// WLED v16.0.1 audio_reactive.cpp lines 678-710, written out independently.
+static float wled_scale(float r, int i, int mode) {
+  switch (mode) {
+    case 1:
+      r = r * 0.42f - 8.0f;
+      r = r > 1.0f ? logf(r) : 0.0f;
+      r *= 0.85f + (float(i) / 18.0f);
+      return r * 255.0f / 5.54517744f;
+    case 2:
+      r = r * 0.30f - 4.0f;
+      if (r < 1.0f) r = 0.0f;
+      return r * (0.85f + (float(i) / 1.8f));
+    case 3:
+      r = r * 0.38f - 6.0f;
+      r = r > 1.0f ? sqrtf(r) : 0.0f;
+      r *= 0.85f + (float(i) / 4.5f);
+      return r * 255.0f / 16.0f;
+    default:
+      return r - 4.0f;
+  }
+}
+
+static void test_scale_modes_match_wled() {
+  const int bands[] = {0, 7, 15};
+  const float inputs[] = {0, 5, 30, 200, 1023};
+  for (int mode = 0; mode <= 3; mode++)
+    for (int b : bands)
+      for (float x : inputs) CHECK_NEAR(scale_band(x, b, (uint8_t)mode), wled_scale(x, b, mode), 1e-3);
+}
+
+// Captured from the code before rise, fall and scale became settings (commit dff09e4).
+static void test_default_bars_unchanged() {
+  AudioDsp dsp;
+  dsp.set_params(quiet_params());
+  feed_pink(dsp, 2.0f, 900.0f, 7);
+  const uint8_t loud[kBands] = {72, 113, 151, 158, 133, 122, 101, 106, 121, 152, 135, 134, 140, 184, 207, 213};
+  AudioDsp::Output o = dsp.output();
+  for (int b = 0; b < kBands; b++) CHECK(o.bands[b] == loud[b]);
+  feed_silence(dsp, 3);
+  const uint8_t after[kBands] = {50, 81, 109, 113, 90, 77, 52, 52, 62, 89, 65, 57, 56, 101, 119, 121};
+  o = dsp.output();
+  for (int b = 0; b < kBands; b++) CHECK(o.bands[b] == after[b]);
+}
+
+static void test_long_fall_decays_slower() {
+  AudioDsp fast, slow;
+  AudioDsp::Params p = quiet_params();
+  fast.set_params(p);
+  p.fallMs = 1000;
+  slow.set_params(p);
+  feed_pink(fast, 2.0f, 900.0f, 7);
+  feed_pink(slow, 2.0f, 900.0f, 7);
+  feed_silence(fast, 10);
+  feed_silence(slow, 10);
+  const uint8_t f = fast.output().bands[3], sl = slow.output().bands[3];
+  CHECK(sl > f + 20);
+}
+
+static void test_long_rise_rises_slower() {
+  AudioDsp fast, slow;
+  AudioDsp::Params p = quiet_params();
+  fast.set_params(p);
+  p.riseMs = 500;
+  slow.set_params(p);
+  feed_pink(fast, 0.1f, 900.0f, 7);  // 4 blocks
+  feed_pink(slow, 0.1f, 900.0f, 7);
+  CHECK(fast.output().bands[3] > slow.output().bands[3] + 20);
+}
+
+// WLED line 653: FFT_DOWNSCALE applies only when the scaling mode is > 0. Mode 0 bar = avg - 4 without
+// the downscale; mode 2 bar = ((0.46 * avg) * 0.30 - 4) * 0.85 for band 0. Both chains are linear up to there.
+static void test_downscale_only_when_scaled() {
+  AudioDsp none, lin;
+  AudioDsp::Params p = quiet_params();
+  p.scale = 0;
+  none.set_params(p);
+  p.scale = 2;
+  lin.set_params(p);
+  feed_pink(none, 2.0f, 300.0f, 5);
+  feed_pink(lin, 2.0f, 300.0f, 5);
+  const int b0 = none.output().bands[0];
+  const int b2 = lin.output().bands[0];
+  CHECK(b0 > 20 && b0 < 250);
+  const float avg = b0 + 4.0f;
+  const float want = (0.46f * avg * 0.30f - 4.0f) * 0.85f;
+  CHECK_NEAR(b2, want, 1.5);
+}
+
+static void test_params_are_clamped() {
+  AudioDsp dsp;
+  AudioDsp::Params p;
+  p.riseMs = 1;
+  p.fallMs = 9000;
+  p.scale = 9;
+  dsp.set_params(p);
+  CHECK_NEAR(dsp.riseKeep(), expf(-23.22f / 10.0f), 0.001);
+  CHECK_NEAR(dsp.fallKeep(), expf(-23.22f / 2000.0f), 0.001);
+  feed_pink(dsp, 0.5f, 900.0f, 3);
+  AudioDsp ref;
+  AudioDsp::Params q = p;
+  q.scale = 3;
+  q.riseMs = 10;
+  q.fallMs = 2000;
+  ref.set_params(q);
+  feed_pink(ref, 0.5f, 900.0f, 3);
+  for (int b = 0; b < kBands; b++) CHECK(dsp.output().bands[b] == ref.output().bands[b]);
+}
+
+TEST_MAIN(test_default_keep_factors(); test_scale_modes_match_wled(); test_default_bars_unchanged();
+          test_long_fall_decays_slower(); test_long_rise_rises_slower(); test_downscale_only_when_scaled();
+          test_params_are_clamped();
+          test_noise_measurements_work_below_squelch(); test_noise_measurements_match_band_energy_scale();
           test_pink_reference_holds_for_quiet_input(); test_band_energy_is_mean_of_bins(); test_spectrum_shows_signal_below_squelch(); test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
           test_spectrum_shows_raw_and_corrected_bins();
           test_current_band_energies_follow_last_block();

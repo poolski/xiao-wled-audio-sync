@@ -19,9 +19,8 @@ namespace {
 constexpr float kPi = 3.14159265358979f;
 static_assert(kBins == AudioDsp::kBlock / 2, "EQ curve covers the useful FFT half");
 constexpr float kFftDownscale = 0.46f;  // flat-top window @ 22 kHz
-constexpr int kScalingMode = 3;         // sqrt
 constexpr bool kLimiterOn = true;
-constexpr int kDecayTime = 1400;
+constexpr float kLog256 = 5.54517744f;  // WLED LOG_256
 constexpr uint8_t kMaxVol = 31;
 constexpr uint8_t kBinNum = 8;
 constexpr unsigned long kPeakDelayMs = 50;
@@ -61,12 +60,54 @@ AudioDsp::AudioDsp() {
                  0.006947368f * std::cos(i * 8 * kPi * lenMult);
     window16_[i] = (int16_t)(window_[i] * 32767.0f);
   }
+  set_params(Params{});
 }
 
 void AudioDsp::set_params(const Params& p) {
   std::lock_guard<std::mutex> lock(mutex_);
   params_ = p;
   if (params_.agcMode > 3) params_.agcMode = 0;
+  params_.riseMs = std::clamp<uint16_t>(params_.riseMs, 10, 500);
+  params_.fallMs = std::clamp<uint16_t>(params_.fallMs, 50, 2000);
+  if (params_.scale > 3) params_.scale = 3;
+  constexpr float kBlockMs = 1000.0f * kBlock / kSampleRate;
+  riseKeep_ = std::exp(-kBlockMs / params_.riseMs);
+  fallKeep_ = std::exp(-kBlockMs / params_.fallMs);
+}
+
+float AudioDsp::riseKeep() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return riseKeep_;
+}
+
+float AudioDsp::fallKeep() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return fallKeep_;
+}
+
+// WLED v16.0.1 audio_reactive.cpp lines 678-710.
+float scale_band(float r, int i, uint8_t mode) {
+  switch (mode) {
+    case 1:
+      r *= 0.42f;
+      r -= 8.0f;
+      r = r > 1.0f ? std::log(r) : 0.0f;
+      r *= 0.85f + (float(i) / 18.0f);
+      return mapf(r, 0.0f, kLog256, 0.0f, 255.0f);
+    case 2:
+      r *= 0.30f;
+      r -= 4.0f;
+      if (r < 1.0f) r = 0.0f;
+      return r * (0.85f + (float(i) / 1.8f));
+    case 3:
+      r *= 0.38f;
+      r -= 6.0f;
+      r = r > 1.0f ? std::sqrt(r) : 0.0f;
+      r *= 0.85f + (float(i) / 4.5f);
+      return mapf(r, 0.0f, 16.0f, 0.0f, 255.0f);
+    default:
+      return r - 4.0f;
+  }
 }
 
 void AudioDsp::set_eq_curve(const float curve[kBins]) {
@@ -272,37 +313,18 @@ void AudioDsp::post_process(bool noiseGateOpen) {
   for (int i = 0; i < kBands; i++) {
     if (noiseGateOpen) {
       fftCalc_[i] *= kFftResultPink[i];
-      fftCalc_[i] *= kFftDownscale;
+      if (params_.scale > 0) fftCalc_[i] *= kFftDownscale;
       fftCalc_[i] *= agc ? multAgc_
                          : ((float)params_.gain / 40.0f * (float)params_.inputLevel / 128.0f + 1.0f / 16.0f);
       if (fftCalc_[i] < 0) fftCalc_[i] = 0;
     }
 
-    if (fftCalc_[i] > fftAvg_[i]) {
-      fftAvg_[i] = fftCalc_[i] * 0.75f + 0.25f * fftAvg_[i];
-    } else {
-      if (kDecayTime < 1000)
-        fftAvg_[i] = fftCalc_[i] * 0.22f + 0.78f * fftAvg_[i];
-      else if (kDecayTime < 2000)
-        fftAvg_[i] = fftCalc_[i] * 0.17f + 0.83f * fftAvg_[i];
-      else if (kDecayTime < 3000)
-        fftAvg_[i] = fftCalc_[i] * 0.14f + 0.86f * fftAvg_[i];
-      else
-        fftAvg_[i] = fftCalc_[i] * 0.1f + 0.9f * fftAvg_[i];
-    }
+    const float keep = fftCalc_[i] > fftAvg_[i] ? riseKeep_ : fallKeep_;
+    fftAvg_[i] = fftCalc_[i] * (1.0f - keep) + keep * fftAvg_[i];
     fftCalc_[i] = std::clamp(fftCalc_[i], 0.0f, 1023.0f);
     fftAvg_[i] = std::clamp(fftAvg_[i], 0.0f, 1023.0f);
 
-    float result = kLimiterOn ? fftAvg_[i] : fftCalc_[i];
-    static_assert(kScalingMode == 3, "only sqrt scaling is ported");
-    result *= 0.38f;
-    result -= 6.0f;
-    if (result > 1.0f)
-      result = std::sqrt(result);
-    else
-      result = 0.0f;
-    result *= 0.85f + (float(i) / 4.5f);
-    result = mapf(result, 0.0f, 16.0f, 0.0f, 255.0f);
+    float result = scale_band(kLimiterOn ? fftAvg_[i] : fftCalc_[i], i, params_.scale);
 
     if (agc) {
       float postGain = (float)params_.inputLevel / 128.0f;

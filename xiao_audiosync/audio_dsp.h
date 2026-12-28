@@ -7,6 +7,10 @@
 
 #include "eq.h"
 
+// WLED's bar scaling (FFTScalingMode) of one band, after the smoothing and before the post gain, trims
+// and the 0..255 limit. mode: 0 none, 1 log, 2 linear, 3 square root.
+float scale_band(float avg, int band, uint8_t mode);
+
 class AudioDsp {
  public:
   static constexpr int kBlock = 512;
@@ -17,6 +21,11 @@ class AudioDsp {
     uint8_t gain = 60;
     uint8_t agcMode = 1;  // 0 off, 1 normal, 2 vivid, 3 lazy
     uint8_t inputLevel = 128;
+    // Bar smoothing time constants. The defaults give WLED's fixed factors (0.75 new on rise, 0.83 old on
+    // fall at decayTime 1400). Clamped to 10..500 and 50..2000 ms.
+    uint16_t riseMs = 17;
+    uint16_t fallMs = 125;
+    uint8_t scale = 3;  // WLED FFTScalingMode: 0 none, 1 log, 2 linear, 3 square root
   };
 
   // Values as WLED's transmitAudioData() would send them.
@@ -57,6 +66,10 @@ class AudioDsp {
   void spectrum(float raw[kBins], float corrected[kBins]) const;
   void reset_band_averages();
 
+  // Per-block factors of the bar smoothing (the share of the old value that stays), for tests.
+  float riseKeep() const;
+  float fallKeep() const;
+
  private:
   void mic_filter(float* buf, int n);
   void get_sample();
@@ -68,6 +81,8 @@ class AudioDsp {
   Params params_;
   float curve_[kBins];
   float barTrim_[kBands];
+  float riseKeep_;
+  float fallKeep_;
 
   float window_[kBlock];
   float buf_[kBlock];
