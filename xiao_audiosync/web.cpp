@@ -19,6 +19,7 @@ namespace {
 AsyncWebServer server(80);
 AsyncWebSocket ws("/ws");
 std::atomic<bool> wifiChanged{false};
+std::atomic<uint32_t> restartAtMs{0};  // 0: no restart requested
 constexpr size_t kMaxBody = 2048;
 
 const char* state_name(NetState s) {
@@ -197,6 +198,26 @@ void handle_wifi(AsyncWebServerRequest* req, const std::string& body) {
   send_json(req, 200, doc);
 }
 
+// The DHCP and mDNS names are set at start, so a new hostname takes effect after a restart. The delay
+// lets the reply reach the browser first.
+void handle_hostname(AsyncWebServerRequest* req, const std::string& body) {
+  std::string name;
+  {
+    std::lock_guard<std::mutex> g(app_settings_lock());
+    if (!apply_hostname_request(body, app_settings())) {
+      send_error(req, 400, "Name must be 1-63 characters: letters, digits and '-', not at the start or end");
+      return;
+    }
+    save_settings(app_settings());
+    name = app_settings().hostname;
+  }
+  restartAtMs = millis() + 1000 | 1;
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["hostname"] = name;
+  send_json(req, 200, doc);
+}
+
 // Phones probe fixed URLs (generate_204, hotspot-detect.html, ...) to find a captive portal; on the setup
 // AP every unknown request is sent to the UI.
 void handle_not_found(AsyncWebServerRequest* req) {
@@ -218,6 +239,7 @@ void web_begin() {
   server.on("/api/status", HTTP_GET, handle_status);
   server.on("/api/scan", HTTP_GET, handle_scan);
   on_json_post("/api/wifi", handle_wifi);
+  on_json_post("/api/hostname", handle_hostname);
   server.on("/api/info", HTTP_GET, handle_info);
   server.on("/api/settings", HTTP_GET, handle_get_settings);
   on_json_post("/api/settings", handle_post_settings);
@@ -240,6 +262,11 @@ void web_begin() {
 }
 
 bool web_take_wifi_change() { return wifiChanged.exchange(false); }
+
+bool web_restart_due(uint32_t nowMs) {
+  const uint32_t at = restartAtMs;
+  return at != 0 && (int32_t)(nowMs - at) >= 0;
+}
 
 void web_push_live(const LiveFrame& f) {
   static uint32_t lastCleanup = 0;

@@ -186,6 +186,11 @@ void app_loop() {
   if (web_take_wifi_change()) net_credentials_changed();
 
   const uint32_t now = millis();
+  if (web_restart_due(now)) {
+    Serial.println("net: hostname changed, restarting");
+    Serial.flush();
+    ESP.restart();
+  }
   calibration_loop(now);
 
   if (changed.exchange(false)) {
