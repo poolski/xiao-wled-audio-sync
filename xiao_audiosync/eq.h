@@ -41,9 +41,15 @@ const float* pink_reference_db();
 void build_bin_curve(const EqFilter filters[kEqFilters], const float bandCalDb[kBands], float sampleRate,
                      float out[kBins]);
 
-enum class CalResult { Ok, TooQuiet, Clipping };
+enum class CalResult { Ok, TooQuiet, Clipping, BelowNoise };
+
+// Minimum distance of the pink noise above the measured noise floor, per band.
+constexpr float kMinSnrDb = 10.0f;
 
 // Correction per band (dB, clamped to +-12) that turns the shape of the measured linear band energies
-// (AudioDsp::band_energy_averages, EQ flat) into pink_reference_db(). Refuses if any band energy is
-// below 1 (too quiet) or the raw input peak reached 32000 (clipping).
-CalResult compute_calibration(const float measuredBandEnergy[kBands], float inputPeak, float outBandCalDb[kBands]);
+// (AudioDsp::band_energy_averages, EQ flat) into pink_reference_db(). Refuses if the raw input peak
+// reached 32000 (clipping), if a band's bin sum is below 1 (too quiet), or, with a noise floor (band
+// energies measured in silence, same units), if a band is less than kMinSnrDb above it; failedBand then
+// gets that band.
+CalResult compute_calibration(const float measuredBandEnergy[kBands], float inputPeak, float outBandCalDb[kBands],
+                              const float* noiseFloor = nullptr, int* failedBand = nullptr);

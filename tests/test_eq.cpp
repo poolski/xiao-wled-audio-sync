@@ -84,6 +84,17 @@ static void test_quiet_check_uses_band_sum() {
   CHECK(compute_calibration(measured, 5000.0f, out) == CalResult::TooQuiet);
 }
 
+static void test_noise_floor_check_names_the_band() {
+  float measured[kBands], noise[kBands], out[kBands];
+  reference_energies(500.0f, measured);
+  for (int b = 0; b < kBands; b++) noise[b] = measured[b] / 10.0f;  // 20 dB below
+  int band = -1;
+  CHECK(compute_calibration(measured, 5000.0f, out, noise, &band) == CalResult::Ok);
+  noise[14] = measured[14] / 2.0f;  // 6 dB below: less than kMinSnrDb
+  CHECK(compute_calibration(measured, 5000.0f, out, noise, &band) == CalResult::BelowNoise);
+  CHECK(band == 14);
+}
+
 static void test_calibration_of_ideal_pink_is_zero() {
   float measured[kBands], out[kBands];
   reference_energies(500.0f, measured);
@@ -121,7 +132,7 @@ static void test_calibration_refuses_clipping() {
   CHECK(compute_calibration(measured, 32000.0f, out) == CalResult::Clipping);
 }
 
-TEST_MAIN(test_quiet_check_uses_band_sum(); test_band_ranges_match_wled_22050_mapping(); test_peaking_filter_magnitude(); test_low_shelf_magnitude();
+TEST_MAIN(test_noise_floor_check_names_the_band(); test_quiet_check_uses_band_sum(); test_band_ranges_match_wled_22050_mapping(); test_peaking_filter_magnitude(); test_low_shelf_magnitude();
           test_high_shelf_magnitude(); test_disabled_filters_give_flat_curve(); test_enabled_filter_shapes_curve();
           test_calibration_gain_is_linear(); test_calibration_of_ideal_pink_is_zero();
           test_calibration_corrects_shape_difference();

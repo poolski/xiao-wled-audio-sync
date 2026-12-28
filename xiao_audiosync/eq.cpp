@@ -75,8 +75,18 @@ void build_bin_curve(const EqFilter filters[kEqFilters], const float bandCalDb[k
   }
 }
 
-CalResult compute_calibration(const float measuredBandEnergy[kBands], float inputPeak, float outBandCalDb[kBands]) {
+CalResult compute_calibration(const float measuredBandEnergy[kBands], float inputPeak, float outBandCalDb[kBands],
+                              const float* noiseFloor, int* failedBand) {
   if (inputPeak >= kClipLevel) return CalResult::Clipping;
+  if (noiseFloor) {
+    const float minRatio = std::pow(10.0f, kMinSnrDb / 20.0f);
+    for (int b = 0; b < kBands; b++) {
+      if (measuredBandEnergy[b] < noiseFloor[b] * minRatio) {
+        if (failedBand) *failedBand = b;
+        return CalResult::BelowNoise;
+      }
+    }
+  }
   float db[kBands];
   float mean = 0.0f;
   for (int b = 0; b < kBands; b++) {
