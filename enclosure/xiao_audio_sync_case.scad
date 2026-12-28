@@ -101,7 +101,7 @@ usb_cut = [12, 7];
 usb_cy = wall + in_w / 2;
 usb_cz = floor_t + rib_h + xiao_pcb_t + usb_h / 2;
 ant_slot_w = 2;
-ant_slot_y = usb_cy + usb_cut[0] / 2 + 2.5;  // centre, beside the USB-C cutout
+ant_slot_y = usb_cy + usb_cut[0] / 2 + 1.6;  // centre, between the USB-C cutout and the corner boss
 ant_slot_bottom = floor_t + rib_h + xiao_pcb_t + xiao_parts_h + 1;
 
 boss_xy = [for (x = [boss_c, out[0] - boss_c], y = [boss_c, out[1] - boss_c]) [x, y]];
@@ -158,6 +158,44 @@ module base() {
   }
 }
 
+// ---- lid: z = 0 is the top of the base walls; plate above, lip and posts below ----
+lip_t = 1.2;
+screw_d = 2.4;              // M2 clearance
+head_d = 4.4;               // M2 head counterbore
+head_depth = 0.8;
+lid_hole_xy = boss_xy;
+post_d = 3;
+post_gap = 0.1;             // posts stop this far above their targets (part heights are estimates)
+// post positions in the XIAO frame: on the USB-C shell, and on the component area
+post_xy = [[-xiao_l / 2 - usb_overhang + usb_d / 2, 0, usb_h], [xiao_l / 2 - 5, 0, xiao_parts_h]];
+
+module lid() {
+  difference() {
+    union() {
+      rounded_box([out[0], out[1], lid_t], corner_r);
+      // locating lip inside the walls, cut away at the bosses
+      difference() {
+        translate([wall + clear, wall + clear, -lip_h]) cube([in_l - 2 * clear, in_w - 2 * clear, lip_h]);
+        translate([wall + clear + lip_t, wall + clear + lip_t, -lip_h - eps])
+          cube([in_l - 2 * clear - 2 * lip_t, in_w - 2 * clear - 2 * lip_t, lip_h + 2 * eps]);
+        for (b = boss_xy) translate([b[0], b[1], -lip_h - eps]) cylinder(d = boss_d + 2 * clear, h = lip_h + 2 * eps);
+      }
+      // pressing posts
+      for (q = post_xy) {
+        top = floor_t + rib_h + xiao_pcb_t + q[2] + post_gap;  // absolute z of the post end
+        translate([wall + xiao_x0 + xiao_l / 2 + q[0], wall + in_w / 2 + q[1], top - out[2]])
+          cylinder(d = post_d, h = out[2] - top + eps);
+      }
+    }
+    for (b = lid_hole_xy) {
+      translate([b[0], b[1], -eps]) cylinder(d = screw_d, h = lid_t + 2 * eps);
+      translate([b[0], b[1], lid_t - head_depth]) cylinder(d = head_d, h = head_depth + eps);
+    }
+  }
+}
+
+module lid_placed() { translate([0, 0, out[2]]) lid(); }
+
 // ---- checks ----
 assert(mic_d == 14);
 assert(abs(pin_spacing - mic_d) < 0.01);
@@ -168,12 +206,23 @@ assert(mic_cz - mic_d / 2 >= 1, "mic board clears the floor");
 assert(mic_cz + mic_d / 2 <= in_h - 1, "mic board clears the lid");
 assert(abs(usb_cy - (wall + in_w / 2)) < 0.3 && abs(usb_cz - (floor_t + rib_h + xiao_pcb_t + usb_h / 2)) < 0.3,
        "USB-C cutout lines up with the receptacle");
+assert(ant_slot_y - ant_slot_w / 2 - (usb_cy + usb_cut[0] / 2) >= 0.6, "material between the antenna slot and the USB-C cutout");
+assert((out[1] - boss_c - insert_d / 2) - (ant_slot_y + ant_slot_w / 2) >= 2, "material between the antenna slot and the insert");
 assert(ant_slot_bottom <= floor_t + rib_h + xiao_pcb_t + xiao_parts_h + 1.5, "antenna slot low enough");
 
+for (q = post_xy) assert(abs(q[1]) + post_d / 2 <= xiao_w / 2 - edge_pads, "lid posts stay off the edge pads");
+assert(lid_hole_xy == boss_xy, "lid holes on the boss centres");
+
 if (part == "coupon") coupon();
+if (part == "check_lid") intersection() {
+  translate([0, 0, eps]) lid_placed();
+  union() { base(); xiao_place() xiao_board(); mic_place() translate([0, 0, eps]) mic_board(); }
+}
 if (part == "base") base();
+if (part == "lid") translate([0, 0, lid_t]) rotate([180, 0, 0]) lid();  // outside face down for printing
 if (part == "assembly") {
   base();
+  %translate([0, 0, 10]) lid_placed();
   color("darkgreen") xiao_place() xiao_board();
   color("royalblue") mic_place() translate([0, 0, eps]) mic_board();
 }
