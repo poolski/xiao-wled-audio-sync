@@ -253,7 +253,34 @@ static void test_band_energy_is_mean_of_bins() {
   }
 }
 
-TEST_MAIN(test_pink_reference_holds_for_quiet_input(); test_band_energy_is_mean_of_bins(); test_spectrum_shows_signal_below_squelch(); test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
+static void test_noise_measurements_work_below_squelch() {
+  AudioDsp dsp;  // squelch 10: the noise gate stays closed for amplitude 5
+  feed_sine(dsp, 1000.0f, 5.0f, 20);
+  dsp.reset_band_averages();
+  feed_sine(dsp, 1000.0f, 5.0f, 40);
+  float noise[kBands], level = 0;
+  dsp.noise_measurements(noise, &level);
+  CHECK(noise[7] > 0.0f);
+  CHECK(noise[7] > 5.0f * noise[0]);
+  CHECK_NEAR(level, 5.0, 1.0);
+}
+
+// The noise floor must be in the same units as the calibration energies, so they can be compared.
+static void test_noise_measurements_match_band_energy_scale() {
+  const std::vector<float> pink = make_pink_noise((size_t)(5 * AudioDsp::kSampleRate), 900.0f, 11);
+  AudioDsp dsp;
+  for (size_t i = 0; i + AudioDsp::kBlock <= pink.size(); i += AudioDsp::kBlock) {
+    if (i == 20 * (size_t)AudioDsp::kBlock) dsp.reset_band_averages();
+    dsp.process_block(&pink[i], AudioDsp::kBlock);
+  }
+  float noise[kBands], e[kBands], level = 0;
+  dsp.noise_measurements(noise, &level);
+  dsp.band_energy_averages(e);
+  for (int b = 0; b < kBands; b++) CHECK_NEAR(noise[b] / e[b], 1.0, 0.01);
+}
+
+TEST_MAIN(test_noise_measurements_work_below_squelch(); test_noise_measurements_match_band_energy_scale();
+          test_pink_reference_holds_for_quiet_input(); test_band_energy_is_mean_of_bins(); test_spectrum_shows_signal_below_squelch(); test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
           test_spectrum_shows_raw_and_corrected_bins();
           test_current_band_energies_follow_last_block();
           test_pink_reference_matches_chain();

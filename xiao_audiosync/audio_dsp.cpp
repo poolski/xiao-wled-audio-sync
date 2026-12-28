@@ -121,6 +121,15 @@ void AudioDsp::reset_band_averages() {
   std::fill(bandSum_, bandSum_ + kBands, 0.0);
   bandCount_ = 0;
   inputPeak_ = 0;
+  std::fill(noiseSum_, noiseSum_ + kBands, 0.0);
+  noiseCount_ = 0;
+  levelPeak_ = 0;
+}
+
+void AudioDsp::noise_measurements(float bandOut[kBands], float* levelPeak) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (int b = 0; b < kBands; b++) bandOut[b] = noiseCount_ ? (float)(noiseSum_[b] / noiseCount_) : 0.0f;
+  *levelPeak = levelPeak_;
 }
 
 void AudioDsp::process_block(const float* samples, size_t n) {
@@ -204,6 +213,13 @@ void AudioDsp::fft_and_bands() {
       const int32_t re = fftBuf_[2 * i], im = fftBuf_[2 * i + 1];
       spec_[i] = (float)isqrt32((uint32_t)(re * re) + (uint32_t)(im * im)) * toFloat;
     }
+    const BandRange* r = band_ranges();
+    for (int b = 0; b < kBands; b++) {
+      float sum = 0;
+      for (int i = r[b].from; i <= r[b].to; i++) sum += spec_[i];
+      noiseSum_[b] += sum * 0.0625f / float(r[b].to - r[b].from + 1) * r[b].factor;
+    }
+    noiseCount_++;
   }
 
   if (sampleAvg_ > 0.25f) {
@@ -309,6 +325,8 @@ void AudioDsp::get_sample() {
   if (micIn < micLev_) micLev_ = ((micLev_ * 31.0f) + micDataReal_) / 32.0f;
 
   const float micInNoDC = std::fabs(micDataReal_ - (float)micLev_);
+  levelSmth_ = weighting * micInNoDC + (1.0f - weighting) * levelSmth_;
+  levelPeak_ = std::max(levelPeak_, levelSmth_);
   expAdjF_ = (weighting * micInNoDC + (1.0f - weighting) * expAdjF_);
   expAdjF_ = std::fabs(expAdjF_);
   expAdjF_ = (expAdjF_ <= params_.squelch) ? 0 : expAdjF_;

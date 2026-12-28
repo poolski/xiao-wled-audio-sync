@@ -49,6 +49,10 @@ class AudioDsp {
   // Linear band energies of the last block (same point in the chain as band_energy_averages).
   void band_energies(float out[kBands]) const;
   float input_peak() const;
+  // Noise floor measurements since the last reset_band_averages(), for all blocks (the noise gate does
+  // not apply): mean band energies in the units of band_energy_averages (EQ curve not applied), and the
+  // peak of the smoothed level that the squelch is compared with.
+  void noise_measurements(float bandOut[kBands], float* levelPeak) const;
   // FFT magnitudes of the last block: as measured, and with the EQ curve applied.
   void spectrum(float raw[kBins], float corrected[kBins]) const;
   void reset_band_averages();
@@ -109,5 +113,9 @@ class AudioDsp {
   double bandSum_[kBands] = {};
   unsigned long bandCount_ = 0;
   float inputPeak_ = 0;
-  float bandEnergy_[kBands] = {};  // fftCalc_ before post-processing; fftCalc_ is changed in place
+  float bandEnergy_[kBands] = {};
+  double noiseSum_[kBands] = {};
+  unsigned long noiseCount_ = 0;
+  float levelSmth_ = 0;  // getSample()'s smoothed level without the squelch
+  float levelPeak_ = 0;  // fftCalc_ before post-processing; fftCalc_ is changed in place
 };
