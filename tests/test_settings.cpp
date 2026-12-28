@@ -8,7 +8,10 @@ static bool same(const Settings& a, const Settings& b) {
             a.unicastTargets == b.unicastTargets && a.audio.squelch == b.audio.squelch &&
             a.audio.gain == b.audio.gain && a.audio.agcMode == b.audio.agcMode &&
             a.audio.inputLevel == b.audio.inputLevel && a.audio.riseMs == b.audio.riseMs &&
-            a.audio.fallMs == b.audio.fallMs && a.audio.scale == b.audio.scale && a.sending == b.sending;
+            a.audio.fallMs == b.audio.fallMs && a.audio.scale == b.audio.scale && a.sending == b.sending &&
+            a.mqtt.enabled == b.mqtt.enabled && a.mqtt.host == b.mqtt.host && a.mqtt.port == b.mqtt.port &&
+            a.mqtt.user == b.mqtt.user && a.mqtt.password == b.mqtt.password && a.mqtt.prefix == b.mqtt.prefix &&
+            a.mqtt.musicOffDelayS == b.mqtt.musicOffDelayS;
   for (int i = 0; i < kEqFilters; i++)
     eq = eq && a.eq[i].enabled == b.eq[i].enabled && a.eq[i].type == b.eq[i].type &&
          a.eq[i].freqHz == b.eq[i].freqHz && a.eq[i].gainDb == b.eq[i].gainDb && a.eq[i].q == b.eq[i].q;
@@ -356,7 +359,73 @@ static void test_old_json_keeps_balance_off() {
   CHECK(s.audio.balanceS == 15);
 }
 
-TEST_MAIN(test_balance_round_trip_and_clamp(); test_old_json_keeps_balance_off();
+static Settings with_mqtt() {
+  Settings s = default_settings();
+  s.mqtt.enabled = true;
+  s.mqtt.host = "homeassistant.local";
+  s.mqtt.port = 1884;
+  s.mqtt.user = "xas";
+  s.mqtt.password = "s3cret pw";
+  s.mqtt.prefix = "ha";
+  s.mqtt.musicOffDelayS = 120;
+  return s;
+}
+
+static void test_mqtt_round_trip_without_password() {
+  const Settings s = with_mqtt();
+  Settings full = default_settings();
+  CHECK(settings_from_json(settings_to_json(s, true), full));
+  CHECK(same(full, s));  // NVS form keeps everything
+  const std::string pub = settings_to_json(s, false);
+  CHECK(pub.find("s3cret") == std::string::npos);
+  Settings b = default_settings();
+  CHECK(settings_from_json(pub, b));
+  CHECK(b.mqtt.enabled && b.mqtt.host == "homeassistant.local" && b.mqtt.port == 1884 && b.mqtt.user == "xas" &&
+        b.mqtt.prefix == "ha" && b.mqtt.musicOffDelayS == 120 && b.mqtt.password.empty());
+  CHECK(settings_export_json(s).find("s3cret") == std::string::npos);
+  Settings d = default_settings();
+  CHECK(!d.mqtt.enabled && d.mqtt.port == 1883 && d.mqtt.prefix == "homeassistant" && d.mqtt.musicOffDelayS == 60);
+}
+
+static void test_mqtt_password_kept() {
+  Settings s = with_mqtt();
+  CHECK(apply_mqtt_request(R"({"enabled":true,"host":"homeassistant.local","user":"xas","password":"","port":1885})", s));
+  CHECK(s.mqtt.password == "s3cret pw" && s.mqtt.port == 1885);
+  CHECK(apply_mqtt_request(R"({"enabled":true,"host":"homeassistant.local","user":"xas","password":"new"})", s));
+  CHECK(s.mqtt.password == "new");
+  CHECK(apply_mqtt_request(R"({"enabled":true,"host":"broker.lan","user":"xas"})", s));
+  CHECK(s.mqtt.password.empty());  // new broker: the old password does not follow
+  Settings t = with_mqtt();
+  CHECK(apply_import(settings_export_json(default_settings()), t));
+  CHECK(t.mqtt.password == "s3cret pw");  // a restore never changes passwords
+  Settings r = reset_settings(with_mqtt(), true);
+  CHECK(!r.mqtt.enabled && r.mqtt.host.empty() && r.mqtt.password.empty());  // reset keeps only Wi-Fi and hostname
+}
+
+static void test_mqtt_clamps() {
+  Settings s = with_mqtt();
+  CHECK(apply_mqtt_request(R"({"enabled":true,"host":"b","musicOffDelayS":1})", s));
+  CHECK(s.mqtt.musicOffDelayS == 5);
+  CHECK(apply_mqtt_request(R"({"enabled":true,"host":"b","musicOffDelayS":99999})", s));
+  CHECK(s.mqtt.musicOffDelayS == 3600);
+  const Settings before = s;
+  CHECK(!apply_mqtt_request(R"({"enabled":true,"host":"b","port":0})", s));
+  CHECK(!apply_mqtt_request(R"({"enabled":true,"host":"b","port":70000})", s));
+  CHECK(!apply_mqtt_request(std::string(R"({"enabled":true,"host":")") + std::string(65, 'h') + "\"}", s));
+  CHECK(!apply_mqtt_request(R"({"enabled":true,"host":""})", s));  // enabled needs a broker
+  CHECK(!apply_mqtt_request("not json", s));
+  CHECK(same(s, before));
+  CHECK(apply_mqtt_request(R"({"enabled":false,"host":""})", s));
+  CHECK(!s.mqtt.enabled);
+  CHECK(apply_mqtt_request(R"({"enabled":true,"host":"b","prefix":""})", s));
+  CHECK(s.mqtt.prefix == "homeassistant");  // empty prefix: the HA default
+  Settings j = default_settings();
+  CHECK(settings_from_json(R"({"mqtt":{"port":0,"musicOffDelayS":2}})", j));
+  CHECK(j.mqtt.port == 1 && j.mqtt.musicOffDelayS == 5);
+}
+
+TEST_MAIN(test_mqtt_round_trip_without_password(); test_mqtt_password_kept(); test_mqtt_clamps();
+          test_balance_round_trip_and_clamp(); test_old_json_keeps_balance_off();
           test_export_has_no_wifi_or_passwords(); test_import_keeps_network(); test_import_applies_rest();
           test_import_clamps(); test_import_bad_json_is_rejected(); test_reset_keep_network(); test_reset_full();
           test_round_trip_response_fields(); test_clamps_rise_fall_scale(); test_old_json_keeps_defaults();

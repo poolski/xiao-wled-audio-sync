@@ -134,6 +134,14 @@ std::string settings_to_json(const Settings& s, bool includePassword) {
   JsonArray noise = doc["noise"].to<JsonArray>();
   for (float v : s.noiseFloor) noise.add(v);
   doc["noiseLevel"] = s.noiseLevel;
+  JsonObject mq = doc["mqtt"].to<JsonObject>();
+  mq["enabled"] = s.mqtt.enabled;
+  mq["host"] = s.mqtt.host;
+  mq["port"] = s.mqtt.port;
+  mq["user"] = s.mqtt.user;
+  if (includePassword) mq["password"] = s.mqtt.password;
+  mq["prefix"] = s.mqtt.prefix;
+  mq["musicOffDelayS"] = s.mqtt.musicOffDelayS;
   std::string out;
   serializeJson(doc, out);
   return out;
@@ -204,6 +212,15 @@ bool settings_from_json(const std::string& json, Settings& inOut) {
   }
   read_clamped(doc["noiseLevel"], s.noiseLevel, 0, 32768);
 
+  JsonVariantConst mq = doc["mqtt"];
+  if (mq["enabled"].is<bool>()) s.mqtt.enabled = mq["enabled"].as<bool>();
+  if (mq["host"].is<const char*>()) s.mqtt.host = mq["host"].as<const char*>();
+  read_clamped(mq["port"], s.mqtt.port, 1, 65535);
+  if (mq["user"].is<const char*>()) s.mqtt.user = mq["user"].as<const char*>();
+  if (mq["password"].is<const char*>()) s.mqtt.password = mq["password"].as<const char*>();
+  if (mq["prefix"].is<const char*>() && *mq["prefix"].as<const char*>()) s.mqtt.prefix = mq["prefix"].as<const char*>();
+  read_clamped(mq["musicOffDelayS"], s.mqtt.musicOffDelayS, 5, 3600);
+
   inOut = s;
   return true;
 }
@@ -227,6 +244,29 @@ bool apply_hostname_request(const std::string& json, Settings& inOut) {
   return normalize_hostname(doc["hostname"].as<const char*>(), inOut.hostname);
 }
 
+bool apply_mqtt_request(const std::string& json, Settings& inOut) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json) || !doc.is<JsonObject>()) return false;
+  MqttSettings m = inOut.mqtt;
+  if (doc["enabled"].is<bool>()) m.enabled = doc["enabled"].as<bool>();
+  if (doc["host"].is<const char*>()) m.host = doc["host"].as<const char*>();
+  if (doc["user"].is<const char*>()) m.user = doc["user"].as<const char*>();
+  if (!doc["port"].isNull()) {
+    const long port = doc["port"].as<long>();
+    if (!doc["port"].is<long>() || port < 1 || port > 65535) return false;
+    m.port = (uint16_t)port;
+  }
+  if (doc["prefix"].is<const char*>()) m.prefix = doc["prefix"].as<const char*>();
+  if (m.prefix.empty()) m.prefix = "homeassistant";
+  read_clamped(doc["musicOffDelayS"], m.musicOffDelayS, 5, 3600);
+  const std::string password = doc["password"].is<const char*>() ? doc["password"].as<const char*>() : "";
+  if (!password.empty()) m.password = password;
+  else if (m.host != inOut.mqtt.host || m.user != inOut.mqtt.user) m.password.clear();
+  if (m.host.size() > 64 || m.prefix.size() > 64 || (m.enabled && m.host.empty())) return false;
+  inOut.mqtt = m;
+  return true;
+}
+
 std::string settings_export_json(const Settings& s) {
   JsonDocument doc;
   deserializeJson(doc, settings_to_json(s, false));
@@ -242,6 +282,7 @@ bool apply_import(const std::string& json, Settings& inOut) {
   s.ssid = inOut.ssid;
   s.password = inOut.password;
   s.hostname = inOut.hostname;
+  s.mqtt.password = inOut.mqtt.password;
   inOut = s;
   return true;
 }

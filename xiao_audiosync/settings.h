@@ -7,6 +7,17 @@
 #include "audio_dsp.h"
 #include "eq.h"
 
+// MQTT client for Home Assistant (discovery under prefix). The password is never sent to the web UI.
+struct MqttSettings {
+  bool enabled = false;
+  std::string host;
+  uint16_t port = 1883;
+  std::string user;
+  std::string password;
+  std::string prefix = "homeassistant";
+  uint16_t musicOffDelayS = 60;  // "music playing" turns off after this much quiet
+};
+
 struct Settings {
   std::string ssid;
   std::string password;
@@ -20,6 +31,7 @@ struct Settings {
   float noiseFloor[kBands];  // band energies measured in silence (AudioDsp::noise_measurements); 0: not measured
   float noiseLevel = 0;      // peak smoothed level in silence, for a squelch suggestion
   bool sending = true;       // false: pause, no sync packets
+  MqttSettings mqtt;
 };
 
 // Bar response presets (smoothing times and scaling mode). Custom: values that match no preset.
@@ -46,10 +58,16 @@ bool apply_wifi_request(const std::string& json, Settings& inOut);
 // 0-9 and '-', not starting or ending with '-'. Returns false and leaves inOut unchanged otherwise.
 bool apply_hostname_request(const std::string& json, Settings& inOut);
 
+// Applies the MQTT form {"enabled","host","port","user","password","prefix","musicOffDelayS"}. An empty or
+// missing password keeps the stored one if host and user are unchanged, and means no password otherwise.
+// musicOffDelayS is clamped to 5..3600; an empty prefix means "homeassistant". Returns false and leaves
+// inOut unchanged for bad JSON, a port outside 1..65535, a host over 64 bytes, or enabled without a host.
+bool apply_mqtt_request(const std::string& json, Settings& inOut);
+
 // Settings for a backup file: settings_to_json without the Wi-Fi block and without any password.
 std::string settings_export_json(const Settings& s);
 
-// Restores a backup: merges like settings_from_json, but keeps Wi-Fi, hostname and passwords.
+// Restores a backup: merges like settings_from_json, but keeps Wi-Fi, hostname and passwords (Wi-Fi, MQTT).
 // Returns false and leaves inOut unchanged if json is not a JSON object.
 bool apply_import(const std::string& json, Settings& inOut);
 
