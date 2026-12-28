@@ -1,5 +1,6 @@
 // Port of the sender side of WLED's AudioReactive usermod, v16.0.1
-// (usermods/audioreactive/audio_reactive.cpp: runMicFilter, FFTcode float path with flat-top window,
+// (usermods/audioreactive/audio_reactive.cpp: runMicFilter, FFTcode integer path (as on the ESP32-C3,
+// plus block scaling) with flat-top window,
 // 22050 Hz band mapping, postProcessFFTResults, detectSamplePeak, getSample, agcAvg).
 // WLED is licensed under the EUPL-1.2. https://github.com/wled/WLED
 //
@@ -7,6 +8,8 @@
 // filters run in 2 ms steps per block (as WLED's main loop does); the spectrum EQ multiplies the FFT bins
 // before the band mapping, while peak detection, FFT_Magnitude and FFT_MajorPeak use the bins before the EQ.
 #include "audio_dsp.h"
+
+#include "fft_int.h"
 
 #include <algorithm>
 #include <cmath>
@@ -45,37 +48,6 @@ float mapf(float x, float inMin, float inMax, float outMin, float outMax) {
   return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
 }
 
-// In-place iterative radix-2 complex FFT (same result as esp-dsp dsps_fft2r + bit reverse).
-void fft(float* re, float* im, int n) {
-  for (int i = 1, j = 0; i < n; i++) {
-    int bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      std::swap(re[i], re[j]);
-      std::swap(im[i], im[j]);
-    }
-  }
-  for (int len = 2; len <= n; len <<= 1) {
-    const float ang = -2.0f * kPi / len;
-    const float wr = std::cos(ang), wi = std::sin(ang);
-    for (int i = 0; i < n; i += len) {
-      float cr = 1.0f, ci = 0.0f;
-      for (int k = 0; k < len / 2; k++) {
-        const int a = i + k, b = i + k + len / 2;
-        const float tr = re[b] * cr - im[b] * ci;
-        const float ti = re[b] * ci + im[b] * cr;
-        re[b] = re[a] - tr;
-        im[b] = im[a] - ti;
-        re[a] += tr;
-        im[a] += ti;
-        const float ncr = cr * wr - ci * wi;
-        ci = cr * wi + ci * wr;
-        cr = ncr;
-      }
-    }
-  }
-}
 }  // namespace
 
 AudioDsp::AudioDsp() {
@@ -87,6 +59,7 @@ AudioDsp::AudioDsp() {
     window_[i] = 0.21557895f - 0.41663158f * std::cos(i * 2 * kPi * lenMult) +
                  0.277263158f * std::cos(i * 4 * kPi * lenMult) - 0.083578947f * std::cos(i * 6 * kPi * lenMult) +
                  0.006947368f * std::cos(i * 8 * kPi * lenMult);
+    window16_[i] = (int16_t)(window_[i] * 32767.0f);
   }
 }
 
@@ -208,17 +181,29 @@ void AudioDsp::fft_and_bands() {
   const unsigned long now = (unsigned long)nowMs_;
 
   // WLED skips the FFT while the noise gate is closed; it runs here anyway for the live spectrum.
+  // Fixed-point FFT as WLED uses on chips without an FPU. Unlike WLED, the block is first shifted up so
+  // that its peak fills the int16 range; otherwise quiet rooms lose most bins to rounding.
   {
     float sum = 0;
     for (int i = 0; i < kBlock; i++) sum += buf_[i];
     const float mean = sum / kBlock;
+    float peak = 0;
+    for (int i = 0; i < kBlock; i++) peak = std::max(peak, std::fabs(buf_[i] - mean));
+    int shift = 0;
+    while (shift < 15 && peak * (float)(1 << (shift + 1)) < 32767.0f) shift++;
+    const float scale = (float)(1 << shift);
     for (int i = 0; i < kBlock; i++) {
-      re_[i] = (buf_[i] - mean) * window_[i];
-      im_[i] = 0.0f;
+      const int32_t x = std::clamp((int32_t)std::lround((buf_[i] - mean) * scale), (int32_t)-32768, (int32_t)32767);
+      fftBuf_[2 * i] = (int16_t)((x * window16_[i]) >> 15);
+      fftBuf_[2 * i + 1] = 0;
     }
-    fft(re_, im_, kBlock);
+    fft_sc16(fftBuf_, kBlock);
+    const float toFloat = 512.0f / scale;  // WLED: integer magnitude * 512 matches the float FFT
     spec_[0] = 0;
-    for (int i = 1; i < kBins; i++) spec_[i] = std::sqrt(re_[i] * re_[i] + im_[i] * im_[i]);
+    for (int i = 1; i < kBins; i++) {
+      const int32_t re = fftBuf_[2 * i], im = fftBuf_[2 * i + 1];
+      spec_[i] = (float)isqrt32((uint32_t)(re * re) + (uint32_t)(im * im)) * toFloat;
+    }
   }
 
   if (sampleAvg_ > 0.25f) {

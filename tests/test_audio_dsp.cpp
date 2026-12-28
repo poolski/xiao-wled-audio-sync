@@ -148,6 +148,25 @@ static void test_pink_reference_matches_chain() {
   for (int b = 0; b < kBands; b++) CHECK_NEAR(20 * std::log10(e[b]) - mean, pink_reference_db()[b], 0.5);
 }
 
+// The FFT must keep enough precision for quiet rooms (relevant for a fixed-point FFT).
+static void test_pink_reference_holds_for_quiet_input() {
+  const std::vector<float> pink = make_pink_noise((size_t)(60 * AudioDsp::kSampleRate), 30.0f, 7);
+  AudioDsp dsp;
+  bool reset = false;
+  for (size_t i = 0; i + AudioDsp::kBlock <= pink.size(); i += AudioDsp::kBlock) {
+    if (!reset && i > 2 * AudioDsp::kSampleRate) {
+      dsp.reset_band_averages();
+      reset = true;
+    }
+    dsp.process_block(&pink[i], AudioDsp::kBlock);
+  }
+  float e[kBands];
+  dsp.band_energy_averages(e);
+  double mean = 0;
+  for (float v : e) mean += 20 * std::log10(v) / kBands;
+  for (int b = 0; b < kBands; b++) CHECK_NEAR(20 * std::log10(e[b]) - mean, pink_reference_db()[b], 0.5);
+}
+
 static void test_current_band_energies_follow_last_block() {
   AudioDsp dsp;
   feed_sine(dsp, 1000.0f, 1000.0f, 20);
@@ -234,7 +253,7 @@ static void test_band_energy_is_mean_of_bins() {
   }
 }
 
-TEST_MAIN(test_band_energy_is_mean_of_bins(); test_spectrum_shows_signal_below_squelch(); test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
+TEST_MAIN(test_pink_reference_holds_for_quiet_input(); test_band_energy_is_mean_of_bins(); test_spectrum_shows_signal_below_squelch(); test_bar_trim_scales_bars(); test_bar_trim_applies_before_the_255_limit();
           test_spectrum_shows_raw_and_corrected_bins();
           test_current_band_energies_follow_last_block();
           test_pink_reference_matches_chain();
