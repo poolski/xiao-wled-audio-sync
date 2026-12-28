@@ -90,6 +90,7 @@
         <label class="switch"><input type="checkbox" id="sending"> Send sound to the lights</label>
         <div class="row"><span style="width:7.5em">Response</span>
           <select id="response"><option value="calm">Calm</option><option value="normal">Normal</option><option value="lively">Lively</option><option value="custom" hidden>Custom</option></select></div>
+        <label class="ctl">Even out the bars <input type="range" id="balance" min="0" max="100" step="5" data-unit=" %"><output></output></label>
         <canvas id="homebars" class="livebars" height="150"></canvas>
         <div class="meter"><span>Volume <span class="vol">0</span><span class="peak"></span></span><span>Loudest frequency <span class="major">–</span> Hz</span></div>
       </div>
@@ -97,6 +98,7 @@
         <h3>How to use</h3>
         <p><b>Send sound to the lights</b>: turn this off to stop the sound reaction. The lights then show their normal effects.</p>
         <p><b>Response</b> sets how quickly the bars move. <b>Calm</b> moves slowly and smoothly. <b>Lively</b> moves quickly. <b>Normal</b> is the WLED default.</p>
+        <p><b>Even out the bars</b> moves each bar around its own recent level, so that all bars are active with any music. At 0 %, each bar follows the loudness of its frequency band, as in WLED. Most music has less sound at high frequencies, so the right bars are then often low.</p>
         <p><b>Lights</b> shows how many WLED controllers get the sound data now.</p>
         <p>Use <b>Advanced setup</b> below only for the first setup or to correct a problem.</p>
       </div>
@@ -268,6 +270,7 @@
           <select id="scale"><option value="0">None</option><option value="1">Logarithmic</option><option value="2">Linear</option><option value="3">Square root (WLED default)</option></select></div>
         <label class="ctl">Rise time <input type="range" id="riseMs" min="10" max="500" data-unit=" ms"><output></output></label>
         <label class="ctl">Fall time <input type="range" id="fallMs" min="50" max="2000" step="5" data-unit=" ms"><output></output></label>
+        <label class="ctl">Balance time <input type="range" id="balanceS" min="5" max="60" data-unit=" s"><output></output></label>
         <canvas id="respbars" class="livebars" height="120"></canvas>
       </div>
       <div class="help">
@@ -277,6 +280,7 @@
           <li><b>Rise time</b>: how quickly a bar goes up. A short time follows the beat closely.</li>
           <li><b>Fall time</b>: how quickly a bar goes down. A long time makes the lights calmer.</li>
           <li><b>Scaling</b>: how loudness becomes bar height. Logarithmic makes the bars calmer and more even. Linear gives the largest movement.</li>
+          <li><b>Balance time</b>: how quickly "Even out the bars" follows a change in the music. A short time adapts quickly to each part of a track. A long time keeps more of the difference between quiet and loud parts.</li>
         </ul>
       </div>
     </div>
@@ -392,7 +396,8 @@ function queueSave(part) {
 
 function audioPart() {
   model.audio = { squelch: +$("squelch").value, gain: +$("gain").value, inputLevel: +$("inputLevel").value, agc: +$("agc").value,
-                  riseMs: +$("riseMs").value, fallMs: +$("fallMs").value, scale: +$("scale").value };
+                  riseMs: +$("riseMs").value, fallMs: +$("fallMs").value, scale: +$("scale").value,
+                  balance: +$("balance").value, balanceS: +$("balanceS").value };
   showResponse();
   model.syncPort = +$("syncPort").value;
   model.unicast = $("unicast").value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -432,11 +437,12 @@ function loadAudio() {
   $("inputLevel").value = model.audio.inputLevel; $("agc").value = model.audio.agc;
   $("syncPort").value = model.syncPort; $("unicast").value = (model.unicast || []).join(", ");
   $("riseMs").value = model.audio.riseMs; $("fallMs").value = model.audio.fallMs; $("scale").value = model.audio.scale;
+  $("balance").value = model.audio.balance || 0; $("balanceS").value = model.audio.balanceS || 15;
   $("sending").checked = model.sending !== false;
   for (const show of rangeShows) show();
   showAgc(); showResponse(); showSending();
 }
-const rangeShows = ["squelch", "gain", "inputLevel", "riseMs", "fallMs"].map(bindRange);
+const rangeShows = ["squelch", "gain", "inputLevel", "riseMs", "fallMs", "balance", "balanceS"].map(bindRange);
 
 // Same presets as settings.cpp kPresets.
 const PRESETS = { calm: { scale: 1, riseMs: 50, fallMs: 500 }, normal: { scale: 3, riseMs: 17, fallMs: 125 },
@@ -489,7 +495,7 @@ function updateSummaries() {
   $("sum5").textContent = trims ? `${trims} band${trims > 1 ? "s" : ""} trimmed` : "No trims";
   $("sum6").textContent = `AGC ${AGC_NAMES[model.audio.agc]}`;
   const r = matchResponse(model.audio);
-  $("sumresp").textContent = r[0].toUpperCase() + r.slice(1);
+  $("sumresp").textContent = r[0].toUpperCase() + r.slice(1) + (model.audio.balance ? `, balance ${model.audio.balance} %` : "");
 }
 
 // ---- EQ ----
