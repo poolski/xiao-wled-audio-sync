@@ -49,7 +49,9 @@ Run from this directory. In this environment `make` is a broken shell function; 
 ```sh
 /usr/bin/make -C tests                      # all host tests; every file must print "0 failures"
 python3 tools/embed_web.py                  # after any change to web/index.html
-arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --build-path $TMPDIR/build-xas xiao_audiosync
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --build-path $TMPDIR/build-xas \
+  --build-property "compiler.cpp.extra_flags=-DXAS_VERSION=\"$(git describe --always --dirty)\"" xiao_audiosync
+curl -4 -F "file=@$TMPDIR/build-xas/xiao_audiosync.ino.bin" http://xiao-audio-sync.local/api/update  # OTA
 P=$(ls /dev/cu.usbmodem* | head -1)
 arduino-cli upload --fqbn esp32:esp32:XIAO_ESP32C5 --input-dir $TMPDIR/build-xas -p $P xiao_audiosync
 esptool --port $P --after hard-reset read-mac   # reset the board
