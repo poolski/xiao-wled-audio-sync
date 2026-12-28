@@ -119,6 +119,11 @@ void AudioDsp::band_energy_averages(float out[kBands]) const {
   for (int b = 0; b < kBands; b++) out[b] = bandCount_ ? (float)(bandSum_[b] / bandCount_) : 0.0f;
 }
 
+void AudioDsp::band_energies(float out[kBands]) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::copy(bandEnergy_, bandEnergy_ + kBands, out);
+}
+
 float AudioDsp::input_peak() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return inputPeak_;
@@ -220,6 +225,7 @@ void AudioDsp::fft_and_bands() {
       float sum = 0;
       for (int i = r[b].from; i <= r[b].to; i++) sum += mag_[i] * curve_[i];
       fftCalc_[b] = sum * 0.0625f * r[b].factor;
+      bandEnergy_[b] = fftCalc_[b];
       bandSum_[b] += fftCalc_[b];
     }
     bandCount_++;

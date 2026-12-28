@@ -148,7 +148,19 @@ static void test_pink_reference_matches_chain() {
   for (int b = 0; b < kBands; b++) CHECK_NEAR(20 * std::log10(e[b]) - mean, pink_reference_db()[b], 0.5);
 }
 
-TEST_MAIN(test_pink_reference_matches_chain();
+static void test_current_band_energies_follow_last_block() {
+  AudioDsp dsp;
+  feed_sine(dsp, 1000.0f, 1000.0f, 20);
+  float e[kBands];
+  dsp.band_energies(e);
+  CHECK(e[7] > 100.0f * e[0]);
+  feed_sine(dsp, 1000.0f, 0.0f, 20);
+  dsp.band_energies(e);
+  CHECK(e[7] < 1.0f);
+}
+
+TEST_MAIN(test_current_band_energies_follow_last_block();
+          test_pink_reference_matches_chain();
           test_1khz_sine_peaks_in_band_7(); test_silence_gives_zero_output();
           test_eq_boost_raises_band_but_not_peak_data(); test_band_energies_follow_signal();
           test_band_energies_are_linear_and_ignore_gain(); test_input_peak_tracks_raw_samples();

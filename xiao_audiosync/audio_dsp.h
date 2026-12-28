@@ -44,6 +44,8 @@ class AudioDsp {
   // mean linear energy per band (band sums after the mapping, before pink factors, gain, AGC and
   // scaling; only blocks with the noise gate open count), and the largest raw input sample.
   void band_energy_averages(float out[kBands]) const;
+  // Linear band energies of the last block (same point in the chain as band_energy_averages).
+  void band_energies(float out[kBands]) const;
   float input_peak() const;
   void reset_band_averages();
 
@@ -101,4 +103,5 @@ class AudioDsp {
   double bandSum_[kBands] = {};
   unsigned long bandCount_ = 0;
   float inputPeak_ = 0;
+  float bandEnergy_[kBands] = {};  // fftCalc_ before post-processing; fftCalc_ is changed in place
 };

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <string>
 
+#include "app.h"
 #include "net.h"
 #include "settings_store.h"
 #include "sync_sender.h"
@@ -14,8 +15,7 @@
 
 namespace {
 AsyncWebServer server(80);
-Settings* cfg = nullptr;
-std::mutex* cfgLock = nullptr;
+AsyncWebSocket ws("/ws");
 std::atomic<bool> wifiChanged{false};
 constexpr size_t kMaxBody = 2048;
 
@@ -71,9 +71,9 @@ void on_json_post(const char* path, void (*handler)(AsyncWebServerRequest*, cons
 void handle_status(AsyncWebServerRequest* req) {
   JsonDocument doc;
   {
-    std::lock_guard<std::mutex> g(*cfgLock);
-    doc["ssid"] = cfg->ssid;
-    doc["hostname"] = cfg->hostname;
+    std::lock_guard<std::mutex> g(app_settings_lock());
+    doc["ssid"] = app_settings().ssid;
+    doc["hostname"] = app_settings().hostname;
   }
   doc["state"] = state_name(net_state());
   doc["ip"] = net_ip();
@@ -114,14 +114,79 @@ void handle_scan(AsyncWebServerRequest* req) {
   send_json(req, 200, doc);
 }
 
+void handle_get_settings(AsyncWebServerRequest* req) {
+  std::string json;
+  {
+    std::lock_guard<std::mutex> g(app_settings_lock());
+    json = settings_to_json(app_settings(), false);
+  }
+  req->send(200, "application/json", json.c_str());
+}
+
+// Wi-Fi and hostname are not changed here: Wi-Fi has its own endpoint, the hostname needs a restart.
+void handle_post_settings(AsyncWebServerRequest* req, const std::string& body) {
+  {
+    std::lock_guard<std::mutex> g(app_settings_lock());
+    Settings& s = app_settings();
+    Settings next = s;
+    if (!settings_from_json(body, next)) {
+      send_error(req, 400, "invalid JSON");
+      return;
+    }
+    next.ssid = s.ssid;
+    next.password = s.password;
+    next.hostname = s.hostname;
+    s = next;
+  }
+  app_settings_changed();
+  handle_get_settings(req);
+}
+
+void handle_info(AsyncWebServerRequest* req) {
+  JsonDocument doc;
+  doc["sampleRate"] = AudioDsp::kSampleRate;
+  JsonArray ref = doc["pinkRef"].to<JsonArray>();
+  for (int b = 0; b < kBands; b++) ref.add(pink_reference_db()[b]);
+  JsonArray edges = doc["bandBins"].to<JsonArray>();
+  for (int b = 0; b < kBands; b++) {
+    JsonArray e = edges.add<JsonArray>();
+    e.add(band_ranges()[b].from);
+    e.add(band_ranges()[b].to);
+  }
+  send_json(req, 200, doc);
+}
+
+const char* cal_state_name(Calibrator::State s) {
+  switch (s) {
+    case Calibrator::State::Running:
+      return "running";
+    case Calibrator::State::Done:
+      return "done";
+    case Calibrator::State::Error:
+      return "error";
+    case Calibrator::State::Idle:
+    default:
+      return "idle";
+  }
+}
+
+void handle_cal_status(AsyncWebServerRequest* req) {
+  const CalStatus c = app_calibration_status();
+  JsonDocument doc;
+  doc["state"] = cal_state_name(c.state);
+  doc["progress"] = c.progress;
+  doc["message"] = c.message;
+  send_json(req, 200, doc);
+}
+
 void handle_wifi(AsyncWebServerRequest* req, const std::string& body) {
   {
-    std::lock_guard<std::mutex> g(*cfgLock);
-    if (!apply_wifi_request(body, *cfg)) {
+    std::lock_guard<std::mutex> g(app_settings_lock());
+    if (!apply_wifi_request(body, app_settings())) {
       send_error(req, 400, "SSID must be 1-32 characters; password empty or 8-63 characters");
       return;
     }
-    save_settings(*cfg);
+    save_settings(app_settings());
   }
   wifiChanged = true;
   JsonDocument doc;
@@ -140,9 +205,7 @@ void handle_not_found(AsyncWebServerRequest* req) {
 }
 }  // namespace
 
-void web_begin(Settings& settings, std::mutex& lock) {
-  cfg = &settings;
-  cfgLock = &lock;
+void web_begin() {
   server.on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
     AsyncWebServerResponse* res = req->beginResponse(200, "text/html", INDEX_HTML_GZ, sizeof(INDEX_HTML_GZ));
     res->addHeader("Content-Encoding", "gzip");
@@ -152,8 +215,41 @@ void web_begin(Settings& settings, std::mutex& lock) {
   server.on("/api/status", HTTP_GET, handle_status);
   server.on("/api/scan", HTTP_GET, handle_scan);
   on_json_post("/api/wifi", handle_wifi);
+  server.on("/api/info", HTTP_GET, handle_info);
+  server.on("/api/settings", HTTP_GET, handle_get_settings);
+  on_json_post("/api/settings", handle_post_settings);
+  server.on("/api/calibrate", HTTP_GET, handle_cal_status);
+  server.on("/api/calibrate/start", HTTP_POST, [](AsyncWebServerRequest* req) {
+    app_calibration_start();
+    handle_cal_status(req);
+  });
+  server.on("/api/calibrate/reset", HTTP_POST, [](AsyncWebServerRequest* req) {
+    app_calibration_reset();
+    handle_cal_status(req);
+  });
+  server.addHandler(&ws);
   server.onNotFound(handle_not_found);
   server.begin();
 }
 
 bool web_take_wifi_change() { return wifiChanged.exchange(false); }
+
+void web_push_live(const LiveFrame& f) {
+  static uint32_t lastCleanup = 0;
+  if (millis() - lastCleanup > 1000) {
+    lastCleanup = millis();
+    ws.cleanupClients(4);
+  }
+  if (ws.count() == 0 || !ws.availableForWriteAll()) return;
+  JsonDocument doc;
+  JsonArray b = doc["b"].to<JsonArray>();
+  for (int i = 0; i < kBands; i++) b.add(f.out.bands[i]);
+  JsonArray e = doc["e"].to<JsonArray>();
+  for (int i = 0; i < kBands; i++) e.add(serialized(String(f.energy[i], 1)));
+  doc["v"] = serialized(String(f.out.sampleSmth, 1));
+  doc["p"] = f.out.peak;
+  doc["f"] = (int)f.out.fftMajorPeak;
+  std::string out;
+  serializeJson(doc, out);
+  ws.textAll(out.c_str(), out.size());
+}

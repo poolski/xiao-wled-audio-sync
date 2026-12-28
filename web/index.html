@@ -26,6 +26,20 @@
   .msg.bad { color:var(--bad); } .msg.good { color:var(--good); }
   dl { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:0; }
   dt { color:var(--dim); }
+  canvas { width:100%; display:block; background:#000; border-radius:6px; }
+  label.ctl { display:grid; grid-template-columns:7.5em 1fr 3.5em; gap:8px; align-items:center; margin:6px 0; }
+  label.ctl input[type=range] { padding:0; }
+  label.ctl output { text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  select { font:inherit; color:var(--text); background:#000; border:1px solid var(--line); border-radius:6px; padding:6px; }
+  .eqrow { border-top:1px solid var(--line); padding:6px 0; }
+  .eqrow .head { display:flex; gap:8px; align-items:center; }
+  .eqrow .head input[type=checkbox] { flex:0; }
+  .progress { height:8px; background:#000; border-radius:4px; overflow:hidden; margin:8px 0; }
+  .progress div { height:100%; width:0; background:var(--accent); transition:width .3s; }
+  .live-info { display:flex; justify-content:space-between; margin-top:6px; }
+  #peak { display:inline-block; width:10px; height:10px; border-radius:5px; background:#333; margin-left:6px; vertical-align:middle; }
+  #peak.on { background:var(--accent); }
+  .note { font-size:13px; }
 </style>
 </head>
 <body>
@@ -39,6 +53,41 @@
       <dt>Address</dt><dd id="st-ip">…</dd>
       <dt>Sync packets</dt><dd id="st-packets">…</dd>
     </dl>
+  </section>
+
+  <section id="live">
+    <h2>Live</h2>
+    <canvas id="bars" height="160"></canvas>
+    <div class="live-info dim"><span>Volume <span id="vol">0</span><span id="peak"></span></span><span>Major peak <span id="major">–</span> Hz</span></div>
+  </section>
+
+  <section id="audio">
+    <h2>Audio</h2>
+    <label class="ctl">Squelch <input type="range" id="squelch" min="0" max="255"><output></output></label>
+    <label class="ctl">Gain <input type="range" id="gain" min="0" max="255"><output></output></label>
+    <label class="ctl">Input level <input type="range" id="inputLevel" min="0" max="255"><output></output></label>
+    <div class="row"><span style="width:7.5em">AGC</span>
+      <select id="agc"><option value="0">Off</option><option value="1">Normal</option><option value="2">Vivid</option><option value="3">Lazy</option></select></div>
+    <div class="row"><span style="width:7.5em">Sync port</span><input id="syncPort" type="number" min="1" max="65535"></div>
+    <div class="row"><span style="width:7.5em">Unicast to</span><input id="unicast" placeholder="Optional: IPs, comma separated (multicast is always sent)"></div>
+    <p class="dim note">Squelch, gain and AGC work as in WLED. Changes apply at once and are saved after 2 seconds.</p>
+  </section>
+
+  <section id="eq">
+    <h2>Equalizer</h2>
+    <canvas id="curve" height="180"></canvas>
+    <p class="dim note">Blue: equalizer. Orange: calibration. White: total. 20 Hz – 11 kHz, ±12 dB.</p>
+    <div id="eqrows"></div>
+  </section>
+
+  <section id="cal">
+    <h2>Calibration</h2>
+    <p class="dim note">Play pink noise at a normal listening level, with the speaker where the music comes from. The chart shows how far each band is from ideal pink noise right now, with the equalizer and calibration applied. Adjust the equalizer and watch the chart; within the grey area (±3 dB) is good.</p>
+    <canvas id="dev" height="150"></canvas>
+    <div class="live-info dim"><span>Worst band: <span id="worst">–</span></span><span id="devnote"></span></div>
+    <div class="progress"><div id="calbar"></div></div>
+    <div class="row"><button id="calstart" type="button">Calibrate (10 s)</button><button id="calreset" class="secondary" type="button">Reset calibration</button></div>
+    <p id="calmsg" class="msg"></p>
   </section>
 
   <section id="wifi">
@@ -59,6 +108,9 @@
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+const BANDS = 16;
+let info = null;      // {sampleRate, pinkRef[16], bandBins[16][2]}
+let model = null;     // settings from /api/settings
 
 async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -72,6 +124,217 @@ function setMsg(el, text, kind) {
   el.textContent = text;
   el.className = "msg" + (kind ? " " + kind : "");
 }
+
+// Keeps the canvas sharp on high-DPI screens; the height attribute in the HTML is the CSS height.
+function fitCanvas(c) {
+  const r = window.devicePixelRatio || 1;
+  c._h = c._h || c.height;
+  const w = c.clientWidth, h = c._h;
+  if (c.width !== Math.round(w * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); c.style.height = h + "px"; }
+  const g = c.getContext("2d");
+  g.setTransform(r, 0, 0, r, 0, 0);
+  return { g, w, h };
+}
+
+// ---- settings: debounced save ----
+let saveTimer = null;
+let pendingPart = {};
+function queueSave(part) {
+  Object.assign(pendingPart, part);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const body = pendingPart; pendingPart = {};
+    try { await api("/api/settings", body); } catch (e) { console.warn("save failed", e); }
+  }, 120);
+}
+
+function audioPart() {
+  return { audio: { squelch: +$("squelch").value, gain: +$("gain").value, inputLevel: +$("inputLevel").value, agc: +$("agc").value },
+           syncPort: +$("syncPort").value,
+           unicast: $("unicast").value.split(",").map((s) => s.trim()).filter(Boolean) };
+}
+
+function bindRange(id) {
+  const el = $(id), out = el.parentElement.querySelector("output");
+  const show = () => { out.textContent = el.value; };
+  el.addEventListener("input", () => { show(); queueSave(audioPart()); });
+  return show;
+}
+
+function loadAudio() {
+  $("squelch").value = model.audio.squelch; $("gain").value = model.audio.gain;
+  $("inputLevel").value = model.audio.inputLevel; $("agc").value = model.audio.agc;
+  $("syncPort").value = model.syncPort; $("unicast").value = (model.unicast || []).join(", ");
+  for (const show of rangeShows) show();
+}
+const rangeShows = ["squelch", "gain", "inputLevel"].map(bindRange);
+for (const id of ["agc", "syncPort", "unicast"]) $(id).addEventListener("change", () => queueSave(audioPart()));
+
+// ---- EQ ----
+const TYPES = [["lowshelf", "Low shelf"], ["peaking", "Peak"], ["highshelf", "High shelf"]];
+
+// Same RBJ biquads as eq.cpp design()/filter_magnitude().
+function filterDb(f, freq, fs) {
+  const A = Math.pow(10, f.gain / 40), w0 = 2 * Math.PI * f.freq / fs, cw = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * f.q), sa = 2 * Math.sqrt(A) * alpha;
+  let c;
+  if (f.type === "lowshelf")
+    c = [A * ((A + 1) - (A - 1) * cw + sa), 2 * A * ((A - 1) - (A + 1) * cw), A * ((A + 1) - (A - 1) * cw - sa),
+         (A + 1) + (A - 1) * cw + sa, -2 * ((A - 1) + (A + 1) * cw), (A + 1) + (A - 1) * cw - sa];
+  else if (f.type === "highshelf")
+    c = [A * ((A + 1) + (A - 1) * cw + sa), -2 * A * ((A - 1) + (A + 1) * cw), A * ((A + 1) + (A - 1) * cw - sa),
+         (A + 1) - (A - 1) * cw + sa, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - sa];
+  else c = [1 + alpha * A, -2 * cw, 1 - alpha * A, 1 + alpha / A, -2 * cw, 1 - alpha / A];
+  const w = 2 * Math.PI * freq / fs;
+  const re = (b0, b1, b2) => b0 + b1 * Math.cos(w) + b2 * Math.cos(2 * w);
+  const im = (b0, b1, b2) => -(b1 * Math.sin(w) + b2 * Math.sin(2 * w));
+  const n = Math.hypot(re(c[0], c[1], c[2]), im(c[0], c[1], c[2]));
+  const d = Math.hypot(re(c[3], c[4], c[5]), im(c[3], c[4], c[5]));
+  return 20 * Math.log10(n / d);
+}
+
+function calDbAt(freq) {
+  if (!info) return 0;
+  const bin = Math.round(freq * 512 / info.sampleRate);
+  let sum = 0, n = 0;
+  info.bandBins.forEach(([a, b], i) => { if (bin >= a && bin <= b) { sum += model.cal[i]; n++; } });
+  return n ? sum / n : 0;
+}
+
+function drawCurve() {
+  if (!model || !info) return;
+  const { g, w, h } = fitCanvas($("curve"));
+  const fMin = 20, fMax = 11000, dbMax = 12;
+  const x = (f) => w * Math.log(f / fMin) / Math.log(fMax / fMin);
+  const y = (db) => h / 2 - (h / 2 - 4) * Math.max(-1, Math.min(1, db / dbMax));
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = "#333"; g.fillStyle = "#777"; g.font = "11px system-ui"; g.lineWidth = 1;
+  for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+    g.beginPath(); g.moveTo(x(f), 0); g.lineTo(x(f), h); g.stroke();
+    g.fillText(f >= 1000 ? f / 1000 + "k" : f, x(f) + 2, h - 3);
+  }
+  for (const db of [-12, -6, 0, 6, 12]) { g.beginPath(); g.moveTo(0, y(db)); g.lineTo(w, y(db)); g.stroke(); g.fillText(db, 2, y(db) - 2); }
+  const plot = (fn, color, width) => {
+    g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+    for (let px = 0; px <= w; px += 2) {
+      const f = fMin * Math.pow(fMax / fMin, px / w);
+      px ? g.lineTo(px, y(fn(f))) : g.moveTo(px, y(fn(f)));
+    }
+    g.stroke();
+  };
+  const eqDb = (f) => model.eq.reduce((s, flt) => s + (flt.on ? filterDb(flt, f, info.sampleRate) : 0), 0);
+  plot(calDbAt, "#f90", 1.5);
+  plot(eqDb, "#0af", 1.5);
+  plot((f) => eqDb(f) + calDbAt(f), "#fff", 2);
+}
+
+function eqRow(i) {
+  const f = model.eq[i];
+  const row = document.createElement("div");
+  row.className = "eqrow";
+  const head = document.createElement("div");
+  head.className = "head";
+  const on = document.createElement("input"); on.type = "checkbox"; on.checked = f.on;
+  const type = document.createElement("select");
+  for (const [v, t] of TYPES) { const o = document.createElement("option"); o.value = v; o.textContent = t; type.append(o); }
+  type.value = f.type;
+  const title = document.createElement("span"); title.textContent = "Filter " + (i + 1);
+  head.append(on, title, type);
+  row.append(head);
+  const ctl = (label, min, max, step, get, set, fmt) => {
+    const l = document.createElement("label"); l.className = "ctl";
+    const r = document.createElement("input"); r.type = "range"; r.min = min; r.max = max; r.step = step; r.value = get();
+    const o = document.createElement("output");
+    const show = () => { o.textContent = fmt(get()); };
+    r.addEventListener("input", () => { set(+r.value); show(); changed(); });
+    show(); l.append(label, r, o); row.append(l);
+  };
+  // Frequency slider is logarithmic: 0..1000 -> 20 Hz..10 kHz.
+  const toF = (v) => Math.round(20 * Math.pow(500, v / 1000)), fromF = (hz) => 1000 * Math.log(hz / 20) / Math.log(500);
+  ctl("Frequency", 0, 1000, 1, () => fromF(f.freq), (v) => { f.freq = toF(v); }, () => (f.freq >= 1000 ? (f.freq / 1000).toFixed(1) + "k" : f.freq));
+  ctl("Gain dB", -12, 12, 0.5, () => f.gain, (v) => { f.gain = v; }, (v) => (+v).toFixed(1));
+  ctl("Q", 0.1, 10, 0.05, () => f.q, (v) => { f.q = v; }, (v) => (+v).toFixed(2));
+  const changed = () => { drawCurve(); queueSave({ eq: model.eq }); };
+  on.addEventListener("change", () => { f.on = on.checked; changed(); });
+  type.addEventListener("change", () => { f.type = type.value; changed(); });
+  return row;
+}
+
+function loadEq() {
+  const rows = $("eqrows");
+  rows.replaceChildren(...model.eq.map((_, i) => eqRow(i)));
+  drawCurve();
+}
+
+// ---- live ----
+const energyAvg = new Array(BANDS).fill(0);
+const AVG_ALPHA = 1 - Math.exp(-0.1 / 2);  // 2 s time constant at 10 frames/s
+let lastBands = new Array(BANDS).fill(0);
+
+function drawBars() {
+  const { g, w, h } = fitCanvas($("bars"));
+  g.clearRect(0, 0, w, h);
+  const bw = w / BANDS;
+  lastBands.forEach((v, i) => {
+    const bh = (h - 2) * v / 255;
+    g.fillStyle = `hsl(${200 - i * 12}, 90%, 55%)`;
+    g.fillRect(i * bw + 2, h - bh, bw - 4, bh);
+  });
+}
+
+function drawDeviation() {
+  if (!info) return;
+  const { g, w, h } = fitCanvas($("dev"));
+  g.clearRect(0, 0, w, h);
+  const dbMax = 12, y = (db) => h / 2 - (h / 2 - 4) * Math.max(-1, Math.min(1, db / dbMax));
+  g.fillStyle = "#2a2a2a"; g.fillRect(0, y(3), w, y(-3) - y(3));
+  g.strokeStyle = "#555"; g.beginPath(); g.moveTo(0, y(0)); g.lineTo(w, y(0)); g.stroke();
+  if (energyAvg.some((e) => e < 1)) { $("worst").textContent = "–"; $("devnote").textContent = "Too quiet to compare"; return; }
+  const db = energyAvg.map((e) => 20 * Math.log10(e));
+  const mean = db.reduce((a, b) => a + b, 0) / BANDS;
+  const dev = db.map((d, i) => d - mean - info.pinkRef[i]);
+  const bw = w / BANDS;
+  let worst = 0;
+  dev.forEach((d, i) => {
+    worst = Math.max(worst, Math.abs(d));
+    g.fillStyle = Math.abs(d) <= 3 ? "#5d5" : "#f90";
+    g.fillRect(i * bw + 3, Math.min(y(0), y(d)), bw - 6, Math.abs(y(d) - y(0)) || 1);
+  });
+  $("worst").textContent = worst.toFixed(1) + " dB";
+  $("devnote").textContent = "";
+}
+
+function connectLive() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    lastBands = m.b;
+    m.e.forEach((e, i) => { energyAvg[i] += AVG_ALPHA * (e - energyAvg[i]); });
+    $("vol").textContent = Math.round(m.v);
+    $("major").textContent = m.f;
+    if (m.p) { $("peak").classList.add("on"); setTimeout(() => $("peak").classList.remove("on"), 120); }
+    drawBars(); drawDeviation();
+  };
+  ws.onclose = () => setTimeout(connectLive, 1000);
+}
+
+// ---- calibration ----
+async function pollCal() {
+  const c = await api("/api/calibrate");
+  $("calbar").style.width = Math.round(c.progress * 100) + "%";
+  $("calstart").disabled = c.state === "running";
+  if (c.state === "running") { setMsg($("calmsg"), "Measuring… keep the pink noise playing."); setTimeout(pollCal, 500); return; }
+  if (c.state === "done") setMsg($("calmsg"), "Calibrated. The orange line shows the correction.", "good");
+  else if (c.state === "error") setMsg($("calmsg"), c.message, "bad");
+  model = await api("/api/settings"); drawCurve();
+}
+$("calstart").onclick = async () => { await api("/api/calibrate/start", {}); setTimeout(pollCal, 300); };
+$("calreset").onclick = async () => {
+  if (!confirm("Remove the stored calibration?")) return;
+  await api("/api/calibrate/reset", {});
+  setMsg($("calmsg"), "Calibration removed.");
+  setTimeout(pollCal, 300);
+};
 
 let pendingSsid = null;
 
@@ -162,6 +425,15 @@ $("wifi-form").onsubmit = async (ev) => {
   }
 };
 
+async function init() {
+  info = await api("/api/info");
+  model = await api("/api/settings");
+  loadAudio(); loadEq();
+  connectLive();
+  pollCal().catch(() => {});
+}
+window.addEventListener("resize", () => { drawCurve(); drawBars(); drawDeviation(); });
+init().catch((e) => console.error(e));
 refreshStatus();
 setInterval(refreshStatus, 2000);
 </script>

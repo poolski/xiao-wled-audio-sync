@@ -4,7 +4,7 @@ CXX      ?= c++
 ARDUINOJSON ?= $(HOME)/Documents/Arduino/libraries/ArduinoJson/src
 CXXFLAGS := -std=c++17 -O1 -Wall -Wextra -I$(SRC_DIR) -Iwled_ref -I$(ARDUINOJSON)
 # Arduino-free sources of the firmware that the tests link against.
-PURE_SRCS := $(wildcard $(addprefix $(SRC_DIR)/,eq.cpp audio_dsp.cpp settings.cpp net_policy.cpp))
+PURE_SRCS := $(wildcard $(addprefix $(SRC_DIR)/,eq.cpp audio_dsp.cpp settings.cpp net_policy.cpp calibrator.cpp))
 TESTS    := $(patsubst %.cpp,bin/%,$(wildcard test_*.cpp))
 
 .PHONY: test clean
