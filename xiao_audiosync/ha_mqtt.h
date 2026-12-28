@@ -28,11 +28,13 @@ enum class CmdResult { Ok, Restart, Unknown, Invalid };
 // Invalid: a known topic with a payload it cannot use; s is unchanged.
 CmdResult apply_ha_command(const std::string& topic, const std::string& payload, const std::string& host, Settings& s);
 
-// "Music playing": on after the volume is above the squelch for 3 s without a break, off after it is at or
-// below the squelch for offDelayS without a break.
+// "Music playing": on after sound for 3 s without a break, off after quiet for offDelayS without a break.
+// volume is the smoothed volume after the squelch gate and the gain (0 while the gate is closed); sound is
+// a volume of 2 or more.
 class MusicDetector {
  public:
-  void update(uint32_t nowMs, float volume, uint8_t squelch, uint16_t offDelayS);
+  static constexpr float kMinVolume = 2.0f;
+  void update(uint32_t nowMs, float volume, uint16_t offDelayS);
   bool playing() const { return playing_; }
 
  private:

@@ -141,8 +141,8 @@ CmdResult apply_ha_command(const std::string& topic, const std::string& payload,
   return CmdResult::Ok;
 }
 
-void MusicDetector::update(uint32_t nowMs, float volume, uint8_t squelch, uint16_t offDelayS) {
-  const bool loud = volume > squelch;
+void MusicDetector::update(uint32_t nowMs, float volume, uint16_t offDelayS) {
+  const bool loud = volume >= kMinVolume;
   if (loud != loud_) {
     loud_ = loud;
     since_ = nowMs;

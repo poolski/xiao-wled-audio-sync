@@ -121,16 +121,16 @@ static void test_cmd_invalid_payload() {
   CHECK(s.sending == before.sending && s.audio.gain == before.audio.gain && s.audio.agcMode == before.audio.agcMode);
 }
 
-// Volume samples every 100 ms from t0 for durMs.
+// Volume samples every 100 ms from t0 for durMs. The volume is already gated by the squelch (0 below it).
 static uint32_t feed(MusicDetector& m, uint32_t t0, uint32_t durMs, float vol) {
-  for (uint32_t t = t0; t < t0 + durMs; t += 100) m.update(t, vol, 10, 60);
+  for (uint32_t t = t0; t < t0 + durMs; t += 100) m.update(t, vol, 60);
   return t0 + durMs;
 }
 
 static void test_music_on_after_3s() {
   MusicDetector m;
   CHECK(!m.playing());
-  uint32_t t = feed(m, 1000, 2900, 50);
+  uint32_t t = feed(m, 1000, 2900, 12);  // well below the squelch value (28): the volume is after the gate
   CHECK(!m.playing());
   t = feed(m, t, 300, 50);
   CHECK(m.playing());
@@ -139,7 +139,7 @@ static void test_music_on_after_3s() {
 static void test_music_stays_off_on_short_burst() {
   MusicDetector m;
   uint32_t t = feed(m, 0, 2000, 50);
-  t = feed(m, t, 200, 5);  // a gap restarts the 3 s count
+  t = feed(m, t, 200, 0);  // a gap restarts the 3 s count
   t = feed(m, t, 2000, 50);
   CHECK(!m.playing());
 }
@@ -148,18 +148,18 @@ static void test_music_off_after_delay() {
   MusicDetector m;
   uint32_t t = feed(m, 0, 4000, 50);
   CHECK(m.playing());
-  t = feed(m, t, 59000, 5);
+  t = feed(m, t, 59000, 0);
   CHECK(m.playing());
-  t = feed(m, t, 1500, 5);
+  t = feed(m, t, 1500, 0);
   CHECK(!m.playing());
 }
 
 static void test_music_short_quiet_keeps_on() {
   MusicDetector m;
   uint32_t t = feed(m, 0, 4000, 50);
-  t = feed(m, t, 30000, 10);  // at the squelch counts as quiet
-  t = feed(m, t, 200, 50);    // sound again resets the off timer
-  t = feed(m, t, 40000, 5);
+  t = feed(m, t, 30000, 1.5f);  // below 2 counts as quiet
+  t = feed(m, t, 200, 50);      // sound again resets the off timer
+  t = feed(m, t, 40000, 0);
   CHECK(m.playing());
 }
 
