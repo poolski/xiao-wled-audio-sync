@@ -17,6 +17,18 @@ const char* type_name(FilterType t) {
   }
 }
 
+bool normalize_hostname(const char* in, std::string& out) {
+  if (!in) return false;
+  std::string n(in);
+  if (n.empty() || n.size() > 63 || n.front() == '-' || n.back() == '-') return false;
+  for (char& ch : n) {
+    if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+    if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-')) return false;
+  }
+  out = n;
+  return true;
+}
+
 bool parse_type(const char* name, FilterType& out) {
   if (!name) return false;
   const std::string n(name);
@@ -86,8 +98,7 @@ bool settings_from_json(const std::string& json, Settings& inOut) {
 
   if (doc["wifi"]["ssid"].is<const char*>()) s.ssid = doc["wifi"]["ssid"].as<const char*>();
   if (doc["wifi"]["password"].is<const char*>()) s.password = doc["wifi"]["password"].as<const char*>();
-  if (doc["hostname"].is<const char*>() && *doc["hostname"].as<const char*>())
-    s.hostname = doc["hostname"].as<const char*>();
+  if (doc["hostname"].is<const char*>()) normalize_hostname(doc["hostname"].as<const char*>(), s.hostname);
   read_clamped(doc["syncPort"], s.syncPort, 1, 65535);
   if (doc["unicast"].is<JsonArrayConst>()) {
     s.unicastTargets.clear();
@@ -151,4 +162,10 @@ bool apply_wifi_request(const std::string& json, Settings& inOut) {
   inOut.ssid = ssid;
   inOut.password = password;
   return true;
+}
+
+bool apply_hostname_request(const std::string& json, Settings& inOut) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json) || !doc["hostname"].is<const char*>()) return false;
+  return normalize_hostname(doc["hostname"].as<const char*>(), inOut.hostname);
 }

@@ -10,7 +10,7 @@
 struct Settings {
   std::string ssid;
   std::string password;
-  std::string hostname = "keni-audio";
+  std::string hostname = "xiao-audio-sync";
   uint16_t syncPort = 11988;
   std::vector<std::string> unicastTargets;
   AudioDsp::Params audio;
@@ -33,3 +33,7 @@ bool settings_from_json(const std::string& json, Settings& inOut);
 // one if the SSID is unchanged (the UI never sees the password), and means an open network otherwise.
 // Returns false and leaves inOut unchanged for an SSID outside 1..32 bytes or a password outside 8..63.
 bool apply_wifi_request(const std::string& json, Settings& inOut);
+
+// Applies {"hostname":...}. The name is lowercased and must be one DNS label (RFC 1123): 1..63 of a-z,
+// 0-9 and '-', not starting or ending with '-'. Returns false and leaves inOut unchanged otherwise.
+bool apply_hostname_request(const std::string& json, Settings& inOut);

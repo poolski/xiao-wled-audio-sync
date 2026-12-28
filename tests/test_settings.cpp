@@ -36,7 +36,7 @@ static Settings changed() {
 static void test_defaults() {
   Settings s = default_settings();
   CHECK(s.ssid.empty());
-  CHECK(s.hostname == "keni-audio");
+  CHECK(s.hostname == "xiao-audio-sync");
   CHECK(s.syncPort == 11988);
   CHECK(s.audio.squelch == 10 && s.audio.gain == 60 && s.audio.agcMode == 1 && s.audio.inputLevel == 128);
   CHECK(s.eq[0].type == FilterType::LowShelf && s.eq[0].freqHz == 100.0f);
@@ -119,6 +119,37 @@ static void test_noise_values_are_not_negative() {
   CHECK(b.noiseLevel == 0.0f);
 }
 
+static void test_hostname_request_accepts_and_lowercases() {
+  Settings s = changed();
+  CHECK(apply_hostname_request(R"({"hostname":"Mic-2"})", s));
+  CHECK(s.hostname == "mic-2");
+  CHECK(apply_hostname_request(R"({"hostname":"xiao-audio-sync"})", s));
+  CHECK(s.hostname == "xiao-audio-sync");
+  CHECK(apply_hostname_request(R"({"hostname":"a"})", s));
+  CHECK(apply_hostname_request("{\"hostname\":\"" + std::string(63, 'a') + "\"}", s));
+}
+
+static void test_hostname_request_rejects_bad_names() {
+  const Settings a = changed();
+  for (const char* body : {R"({"hostname":""})", R"({"hostname":"-mic"})", R"({"hostname":"mic-"})",
+                           R"({"hostname":"my mic"})", R"({"hostname":"mic_2"})", R"({"hostname":"mic.local"})",
+                           R"({"hostname":"méc"})", R"({"hostname":5})", R"({})", "nope"}) {
+    Settings s = a;
+    CHECK(!apply_hostname_request(body, s));
+    CHECK(s.hostname == a.hostname);
+  }
+  Settings s = a;
+  CHECK(!apply_hostname_request("{\"hostname\":\"" + std::string(64, 'a') + "\"}", s));
+}
+
+static void test_stored_bad_hostname_is_ignored() {
+  Settings s = default_settings();
+  CHECK(settings_from_json(R"({"hostname":"bad name"})", s));
+  CHECK(s.hostname == "xiao-audio-sync");
+  CHECK(settings_from_json(R"({"hostname":"Mic-3"})", s));
+  CHECK(s.hostname == "mic-3");
+}
+
 static void test_wifi_request_sets_credentials() {
   Settings s = changed();
   CHECK(apply_wifi_request(R"({"ssid":"friend-net","password":"12345678"})", s));
@@ -155,4 +186,6 @@ TEST_MAIN(test_wifi_request_sets_credentials(); test_wifi_request_empty_password
           test_wifi_request_empty_password_new_ssid_is_open_network(); test_wifi_request_rejects_bad_input();
           test_defaults(); test_round_trip(); test_password_hidden_and_kept(); test_garbage_leaves_settings_unchanged();
           test_missing_keys_keep_values(); test_out_of_range_values_are_clamped(); test_unknown_filter_type_is_ignored();
-          test_trim_is_clamped_and_partial_arrays_keep_the_rest(); test_noise_values_are_not_negative();)
+          test_trim_is_clamped_and_partial_arrays_keep_the_rest(); test_noise_values_are_not_negative();
+          test_hostname_request_accepts_and_lowercases(); test_hostname_request_rejects_bad_names();
+          test_stored_bad_hostname_is_ignored();)
