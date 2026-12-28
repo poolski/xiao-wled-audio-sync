@@ -5,124 +5,235 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Keni Audio</title>
 <style>
-  :root { --bg:#111; --panel:#222; --line:#333; --text:#eee; --dim:#999; --accent:#0af; --bad:#f55; --good:#5d5; }
+  :root { --bg:#111; --panel:#1d1d1d; --line:#333; --text:#eee; --dim:#9a9a9a; --accent:#0af; --bad:#f55; --good:#5d5; --warn:#f90; }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 system-ui, sans-serif; }
-  main { max-width:640px; margin:0 auto; padding:12px; }
-  h1 { font-size:20px; margin:8px 0 12px; }
-  section { background:var(--panel); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
-  h2 { font-size:16px; margin:0 0 10px; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, sans-serif; }
+  main { max-width:1180px; margin:0 auto; padding:12px 16px 40px; }
+  h1 { font-size:20px; margin:8px 0 10px; }
+  .statusbar { display:flex; flex-wrap:wrap; gap:6px 24px; background:var(--panel); border-radius:10px; padding:10px 14px; margin-bottom:14px; }
+  .statusbar span b { font-weight:600; }
+  details.step { background:var(--panel); border-radius:10px; margin-bottom:12px; }
+  details.step > summary { list-style:none; cursor:pointer; padding:12px 14px; display:flex; gap:12px; align-items:baseline; }
+  details.step > summary::-webkit-details-marker { display:none; }
+  .num { display:inline-grid; place-items:center; width:26px; height:26px; border-radius:13px; background:var(--accent); color:#000; font-weight:700; flex:none; }
+  details.step:not([open]) .num { background:var(--line); color:var(--text); }
+  summary h2 { font-size:17px; margin:0; }
+  summary .sum { color:var(--dim); margin-left:auto; text-align:right; }
+  .body { display:grid; grid-template-columns:minmax(0, 1fr) 320px; gap:22px; padding:0 14px 14px; }
+  .help { color:var(--dim); font-size:14px; border-left:1px solid var(--line); padding-left:18px; }
+  .help h3 { color:var(--text); font-size:14px; margin:0 0 6px; }
+  .help p, .help ul { margin:0 0 10px; }
+  .help ul { padding-left:18px; }
+  @media (max-width: 860px) {
+    .body { grid-template-columns:1fr; }
+    .help { border-left:0; border-top:1px solid var(--line); padding:12px 0 0; }
+    summary .sum { display:none; }
+  }
   .dim { color:var(--dim); }
-  .row { display:flex; gap:8px; align-items:center; margin:6px 0; }
-  input, button { font:inherit; color:var(--text); background:#000; border:1px solid var(--line); border-radius:6px; padding:8px; }
+  .row { display:flex; gap:8px; align-items:center; margin:6px 0; flex-wrap:wrap; }
+  input, button, select { font:inherit; color:var(--text); background:#000; border:1px solid var(--line); border-radius:6px; padding:8px; }
   input { flex:1; min-width:0; }
   button { background:var(--accent); color:#000; border:0; font-weight:600; cursor:pointer; }
   button.secondary { background:var(--line); color:var(--text); }
   button:disabled { opacity:.5; cursor:default; }
-  ul.nets { list-style:none; margin:6px 0; padding:0; max-height:260px; overflow:auto; }
+  ul.nets { list-style:none; margin:6px 0; padding:0; max-height:240px; overflow:auto; }
   ul.nets li { display:flex; justify-content:space-between; padding:8px; border-bottom:1px solid var(--line); cursor:pointer; }
   ul.nets li:hover, ul.nets li.sel { background:#2a3a44; }
-  .msg { min-height:1.4em; }
-  .msg.bad { color:var(--bad); } .msg.good { color:var(--good); }
-  dl { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:0; }
-  dt { color:var(--dim); }
-  canvas { width:100%; display:block; background:#000; border-radius:6px; }
+  .msg { min-height:1.4em; margin:6px 0; }
+  .msg.bad { color:var(--bad); } .msg.good { color:var(--good); } .msg.warn { color:var(--warn); }
+  canvas { width:100%; display:block; background:#000; border-radius:6px; margin:6px 0; }
   label.ctl { display:grid; grid-template-columns:7.5em 1fr 3.5em; gap:8px; align-items:center; margin:6px 0; }
   label.ctl input[type=range] { padding:0; }
   label.ctl output { text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
-  select { font:inherit; color:var(--text); background:#000; border:1px solid var(--line); border-radius:6px; padding:6px; }
   .eqrow { border-top:1px solid var(--line); padding:6px 0; }
   .eqrow .head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   .eqrow .head input[type=checkbox] { flex:0; }
-  .progress { height:8px; background:#000; border-radius:4px; overflow:hidden; margin:8px 0; }
-  .progress div { height:100%; width:0; background:var(--accent); transition:width .3s; }
-  .live-info { display:flex; justify-content:space-between; margin-top:6px; }
-  #peak { display:inline-block; width:10px; height:10px; border-radius:5px; background:#333; margin-left:6px; vertical-align:middle; }
-  #peak.on { background:var(--accent); }
-  .note { font-size:13px; }
-  #curve, #trim { touch-action:none; cursor:pointer; }
   .eqrow .head input[type=number] { flex:1; width:0; padding:6px; }
   .eqrow .head label { display:flex; gap:4px; align-items:center; flex:1; color:var(--dim); font-size:13px; }
+  .progress { height:8px; background:#000; border-radius:4px; overflow:hidden; margin:8px 0; }
+  .progress div { height:100%; width:0; background:var(--accent); transition:width .3s; }
+  .meter { display:flex; justify-content:space-between; color:var(--dim); }
+  .peak { display:inline-block; width:10px; height:10px; border-radius:5px; background:#333; margin-left:6px; vertical-align:middle; }
+  .peak.on { background:var(--accent); }
+  .caption { color:var(--dim); font-size:13px; margin:0 0 8px; }
+  #curve, #trim { touch-action:none; cursor:pointer; }
+  .agcnote { padding:8px 10px; border-radius:6px; background:#2a2416; color:#fc6; margin:6px 0; }
+  details.adv { background:var(--panel); border-radius:10px; padding:10px 14px; }
+  details.adv summary { cursor:pointer; color:var(--dim); }
 </style>
 </head>
 <body>
 <main>
   <h1>Keni Audio</h1>
+  <div class="statusbar">
+    <span>Wi-Fi: <b id="st-wifi">…</b></span>
+    <span>Address: <b id="st-ip">…</b></span>
+    <span>Sync: <b id="st-rate">…</b></span>
+  </div>
 
-  <section id="status">
-    <h2>Status</h2>
-    <dl>
-      <dt>Wi-Fi</dt><dd id="st-wifi">…</dd>
-      <dt>Address</dt><dd id="st-ip">…</dd>
-      <dt>Sync packets</dt><dd id="st-packets">…</dd>
-    </dl>
-  </section>
-
-  <section id="live">
-    <h2>Live</h2>
-    <canvas id="spec" height="180"></canvas>
-    <p class="dim note">Spectrum, 20 Hz – 11 kHz (the highest frequency at 22 kHz sampling). Grey: what the mic hears. Cyan: after the equalizer and calibration. Thin lines: the 16 WLED band edges.</p>
-    <canvas id="bars" height="160"></canvas>
-    <div class="live-info dim"><span>Volume <span id="vol">0</span><span id="peak"></span></span><span>Major peak <span id="major">–</span> Hz</span></div>
-  </section>
-
-  <section id="audio">
-    <h2>Audio</h2>
-    <label class="ctl">Squelch <input type="range" id="squelch" min="0" max="255"><output></output></label>
-    <label class="ctl">Gain <input type="range" id="gain" min="0" max="255"><output></output></label>
-    <label class="ctl">Input level <input type="range" id="inputLevel" min="0" max="255"><output></output></label>
-    <div class="row"><span style="width:7.5em">AGC</span>
-      <select id="agc"><option value="0">Off</option><option value="1">Normal</option><option value="2">Vivid</option><option value="3">Lazy</option></select></div>
-    <div class="row"><span style="width:7.5em">Sync port</span><input id="syncPort" type="number" min="1" max="65535"></div>
-    <div class="row"><span style="width:7.5em">Unicast to</span><input id="unicast" placeholder="Optional: IPs, comma separated (multicast is always sent)"></div>
-    <p class="dim note">Squelch, gain and AGC work as in WLED. Changes apply at once and are saved after 2 seconds.</p>
-  </section>
-
-  <section id="eq">
-    <h2>Equalizer</h2>
-    <canvas id="curve" height="180"></canvas>
-    <p class="dim note">Blue: equalizer. Orange: calibration. White: total. 20 Hz – 11 kHz, ±12 dB. Drag a numbered point to change the frequency and gain of a filter; use the mouse wheel on it to change Q.</p>
-    <div id="eqrows"></div>
-  </section>
-
-  <section id="trims">
-    <h2>Bar trims</h2>
-    <canvas id="trim" height="180"></canvas>
-    <p class="dim note">Gain for each WLED bar that is sent, −24 to +12 dB, applied before the 255 limit. Drag a point up or down; double-click it to set 0 dB. The live bars are shown behind the points.</p>
-    <div class="row"><button id="trimreset" class="secondary" type="button">Set all to 0 dB</button><span id="triminfo" class="dim"></span></div>
-  </section>
-
-  <section id="cal">
-    <h2>Calibration</h2>
-    <p class="dim note">Play pink noise at a normal listening level, with the speaker where the music comes from. The chart shows how far each band is from ideal pink noise right now, with the equalizer and calibration applied. Adjust the equalizer and watch the chart; within the grey area (±3 dB) is good.</p>
-    <canvas id="dev" height="150"></canvas>
-    <div class="live-info dim"><span>Worst band: <span id="worst">–</span></span><span id="devnote"></span></div>
-    <div class="progress"><div id="calbar"></div></div>
-    <div class="row"><button id="calstart" type="button">Calibrate (10 s)</button><button id="calreset" class="secondary" type="button">Reset calibration</button></div>
-    <p id="calmsg" class="msg"></p>
-  </section>
-
-  <section id="wifi">
-    <h2>Wi-Fi</h2>
-    <p class="dim">Choose the network that the WLED controllers use.</p>
-    <div class="row">
-      <button id="scan" class="secondary" type="button">Scan</button>
-      <span id="scan-msg" class="dim"></span>
+  <details class="step" id="step1">
+    <summary><span class="num">1</span><h2>Connect to Wi-Fi</h2><span class="sum" id="sum1"></span></summary>
+    <div class="body">
+      <div>
+        <div class="row">
+          <button id="scan" class="secondary" type="button">Scan</button>
+          <span id="scan-msg" class="dim"></span>
+        </div>
+        <ul id="nets" class="nets"></ul>
+        <form id="wifi-form">
+          <div class="row"><input id="ssid" placeholder="Network name (SSID)" maxlength="32" autocomplete="off" required></div>
+          <div class="row"><input id="password" type="password" placeholder="Password (empty: keep the current password)" maxlength="63" autocomplete="off"></div>
+          <div class="row"><button id="save" type="submit">Save and connect</button></div>
+        </form>
+        <p id="wifi-msg" class="msg"></p>
+      </div>
+      <div class="help">
+        <h3>What this step does</h3>
+        <p>This step connects the sender to the Wi-Fi network of the WLED controllers.</p>
+        <p>The sender and the controllers must be on the same network. The sync data does not go to other networks.</p>
+        <p>If the sender cannot connect for 30 seconds, it opens the network "keni-audio-setup". Connect to that network to change the settings.</p>
+      </div>
     </div>
-    <ul id="nets" class="nets"></ul>
-    <form id="wifi-form">
-      <div class="row"><input id="ssid" placeholder="Network name (SSID)" maxlength="32" autocomplete="off" required></div>
-      <div class="row"><input id="password" type="password" placeholder="Password (leave empty to keep the current one)" maxlength="63" autocomplete="off"></div>
-      <div class="row"><button id="save" type="submit">Save and connect</button></div>
-    </form>
-    <p id="wifi-msg" class="msg"></p>
-  </section>
+  </details>
+
+  <details class="step" id="step2">
+    <summary><span class="num">2</span><h2>Set the level</h2><span class="sum" id="sum2"></span></summary>
+    <div class="body">
+      <div>
+        <div class="agcnote" id="agc2"></div>
+        <label class="ctl">Gain <input type="range" id="gain" min="0" max="255"><output></output></label>
+        <label class="ctl">Squelch <input type="range" id="squelch" min="0" max="255"><output></output></label>
+        <label class="ctl">Input level <input type="range" id="inputLevel" min="0" max="255"><output></output></label>
+        <div class="meter"><span>Volume <span class="vol">0</span><span class="peak"></span></span><span>Loudest frequency <span class="major">–</span> Hz</span></div>
+        <canvas id="spec2" class="spec" height="170"></canvas>
+        <p class="caption">Grey: the sound at the microphone. Cyan: the sound after calibration and equalizer. Thin lines: the edges of the 16 WLED bands.</p>
+      </div>
+      <div class="help">
+        <h3>What this step does</h3>
+        <p>This step sets how strongly the sender reacts to sound.</p>
+        <p>Play music at the usual volume. Do the next steps at the same volume.</p>
+        <ul>
+          <li><b>Gain</b> sets the sensitivity. Increase it if the bars are low. Decrease it if the bars are always high.</li>
+          <li><b>Squelch</b> sets the noise gate. Sound below this level gives no bars. Increase it until the volume is 0 when no music plays.</li>
+          <li><b>Input level</b> sets a second gain after the sound processing.</li>
+        </ul>
+        <p>AGC (automatic gain control) changes the gain all the time. Keep it off while you adjust. You turn it on again in step 6.</p>
+        <p>The chart shows frequencies up to 11 kHz. This is the limit at a sample rate of 22 kHz.</p>
+      </div>
+    </div>
+  </details>
+
+  <details class="step" id="step3">
+    <summary><span class="num">3</span><h2>Calibrate with pink noise</h2><span class="sum" id="sum3"></span></summary>
+    <div class="body">
+      <div>
+        <div class="row"><button id="calstart" type="button">Calibrate (10 s)</button><button id="calreset" class="secondary" type="button">Remove calibration</button></div>
+        <div class="progress"><div id="calbar"></div></div>
+        <p id="calmsg" class="msg"></p>
+        <p class="caption">Difference from ideal pink noise, now, for each WLED band. Green: within ±3 dB.</p>
+        <canvas id="dev3" class="dev" height="140"></canvas>
+        <p id="calcheck" class="msg"></p>
+        <p class="caption">Stored correction for each band (±12 dB). Red: the correction is at its limit.</p>
+        <canvas id="calcorr" height="110"></canvas>
+      </div>
+      <div class="help">
+        <h3>What this step does</h3>
+        <p>Calibration measures the microphone, the speaker and the room. Then it corrects them. After calibration, the bars show the music, not the room.</p>
+        <ol style="padding-left:18px;margin:0 0 10px">
+          <li>Put the microphone where it stays.</li>
+          <li>Play pink noise from the main speaker at a normal volume.</li>
+          <li>Push <b>Calibrate</b>. Keep the room quiet for 10 seconds.</li>
+          <li>Look at the difference chart. All bands must be green.</li>
+        </ol>
+        <p>Calibration does not change the bar trims. The trims are in step 5.</p>
+        <p>Do the calibration again if you move the microphone or the speaker. A red band in the correction chart means that the correction is not sufficient. Move the microphone, then calibrate again.</p>
+      </div>
+    </div>
+  </details>
+
+  <details class="step" id="step4">
+    <summary><span class="num">4</span><h2>Shape the sound (optional)</h2><span class="sum" id="sum4"></span></summary>
+    <div class="body">
+      <div>
+        <canvas id="curve" height="190"></canvas>
+        <p class="caption">Blue: equalizer. Orange: calibration. White: total. 20 Hz to 11 kHz, ±12 dB.</p>
+        <div id="eqrows"></div>
+        <canvas id="spec4" class="spec" height="150"></canvas>
+        <canvas id="dev4" class="dev" height="110"></canvas>
+        <p class="caption">Top: spectrum. Bottom: difference from pink noise (use it while pink noise plays).</p>
+      </div>
+      <div class="help">
+        <h3>What this step does</h3>
+        <p>The equalizer changes the level of frequency ranges. It adds to the calibration.</p>
+        <p>Usually you do not need the equalizer after a calibration. Use it to make a range more or less important for the bars.</p>
+        <ul>
+          <li>Drag a numbered point to change the frequency and the gain of a filter.</li>
+          <li>Turn the mouse wheel on a point to change Q. A high Q gives a narrow filter.</li>
+          <li>Type values in the fields for exact settings.</li>
+        </ul>
+      </div>
+    </div>
+  </details>
+
+  <details class="step" id="step5">
+    <summary><span class="num">5</span><h2>Balance the bars</h2><span class="sum" id="sum5"></span></summary>
+    <div class="body">
+      <div>
+        <canvas id="trim" height="220"></canvas>
+        <div class="row"><button id="trimreset" class="secondary" type="button">Set all trims to 0 dB</button></div>
+      </div>
+      <div class="help">
+        <h3>What this step does</h3>
+        <p>The trims set the height of each WLED bar. They change only the bars that the sender sends.</p>
+        <p>WLED makes some bands react more than others. Music also has less sound at high frequencies. Use the trims to get the look that you want.</p>
+        <ul>
+          <li>Play music.</li>
+          <li>Drag a point up to make its bar higher. Drag it down to make the bar lower.</li>
+          <li>Double-click a point to set it to 0 dB.</li>
+        </ul>
+        <p>The live bars are behind the points.</p>
+      </div>
+    </div>
+  </details>
+
+  <details class="step" id="step6">
+    <summary><span class="num">6</span><h2>Finish</h2><span class="sum" id="sum6"></span></summary>
+    <div class="body">
+      <div>
+        <div class="row"><span style="width:7.5em">AGC</span>
+          <select id="agc"><option value="0">Off</option><option value="1">Normal</option><option value="2">Vivid</option><option value="3">Lazy</option></select>
+          <button id="agcon" type="button">Turn AGC on (Normal)</button></div>
+        <canvas id="bars" height="170"></canvas>
+        <div class="meter"><span>Volume <span class="vol">0</span><span class="peak"></span></span><span>Loudest frequency <span class="major">–</span> Hz</span></div>
+      </div>
+      <div class="help">
+        <h3>What this step does</h3>
+        <p>AGC keeps the bars active when the music volume changes.</p>
+        <ul>
+          <li><b>Normal</b> is correct for most uses.</li>
+          <li><b>Lazy</b> changes the gain more slowly. Use it if the bars pump.</li>
+          <li><b>Vivid</b> changes the gain more quickly.</li>
+          <li><b>Off</b> keeps the gain from step 2.</li>
+        </ul>
+        <p>The chart shows the bars that the WLED controllers get now.</p>
+      </div>
+    </div>
+  </details>
+
+  <details class="adv">
+    <summary>Advanced</summary>
+    <div class="row"><span style="width:7.5em">Sync port</span><input id="syncPort" type="number" min="1" max="65535"></div>
+    <div class="row"><span style="width:7.5em">Unicast to</span><input id="unicast" placeholder="Optional: IP addresses, with commas between them"></div>
+    <p class="dim">The sender always sends to the multicast address 239.0.0.1. Add IP addresses only if a controller does not get the multicast data. Port 11988 is the WLED default.</p>
+  </details>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+const $$ = (sel) => document.querySelectorAll(sel);
 const BANDS = 16;
 let info = null;      // {sampleRate, pinkRef[16], bandBins[16][2]}
 let model = null;     // settings from /api/settings
+let netState = null;  // last /api/status
 
 async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -136,6 +247,9 @@ function setMsg(el, text, kind) {
   el.textContent = text;
   el.className = "msg" + (kind ? " " + kind : "");
 }
+
+// Charts are drawn only while their step is open.
+const visible = (el) => { const d = el.closest("details"); return !d || d.open; };
 
 // Keeps the canvas sharp on high-DPI screens; the height attribute in the HTML is the CSS height.
 function fitCanvas(c) {
@@ -158,12 +272,14 @@ function queueSave(part) {
     const body = pendingPart; pendingPart = {};
     try { await api("/api/settings", body); } catch (e) { console.warn("save failed", e); }
   }, 120);
+  updateSummaries();
 }
 
 function audioPart() {
-  return { audio: { squelch: +$("squelch").value, gain: +$("gain").value, inputLevel: +$("inputLevel").value, agc: +$("agc").value },
-           syncPort: +$("syncPort").value,
-           unicast: $("unicast").value.split(",").map((s) => s.trim()).filter(Boolean) };
+  model.audio = { squelch: +$("squelch").value, gain: +$("gain").value, inputLevel: +$("inputLevel").value, agc: +$("agc").value };
+  model.syncPort = +$("syncPort").value;
+  model.unicast = $("unicast").value.split(",").map((s) => s.trim()).filter(Boolean);
+  return { audio: model.audio, syncPort: model.syncPort, unicast: model.unicast };
 }
 
 function bindRange(id) {
@@ -173,14 +289,59 @@ function bindRange(id) {
   return show;
 }
 
+function setAgc(v) {
+  $("agc").value = v;
+  queueSave(audioPart());
+  showAgc();
+}
+
+function showAgc() {
+  const on = +$("agc").value > 0;
+  const n = $("agc2");
+  n.replaceChildren();
+  if (on) {
+    n.append("AGC is on. The bar heights change while you adjust. ");
+    const b = document.createElement("button"); b.type = "button"; b.textContent = "Turn AGC off for tuning";
+    b.onclick = () => setAgc(0);
+    n.append(b);
+  } else {
+    n.append("AGC is off for tuning. Turn it on again in step 6.");
+  }
+  $("agcon").disabled = on;
+}
+
 function loadAudio() {
   $("squelch").value = model.audio.squelch; $("gain").value = model.audio.gain;
   $("inputLevel").value = model.audio.inputLevel; $("agc").value = model.audio.agc;
   $("syncPort").value = model.syncPort; $("unicast").value = (model.unicast || []).join(", ");
   for (const show of rangeShows) show();
+  showAgc();
 }
 const rangeShows = ["squelch", "gain", "inputLevel"].map(bindRange);
-for (const id of ["agc", "syncPort", "unicast"]) $(id).addEventListener("change", () => queueSave(audioPart()));
+$("agc").addEventListener("change", () => { queueSave(audioPart()); showAgc(); });
+for (const id of ["syncPort", "unicast"]) $(id).addEventListener("change", () => queueSave(audioPart()));
+$("agcon").onclick = () => setAgc(1);
+
+// ---- step summaries ----
+const AGC_NAMES = ["off", "Normal", "Vivid", "Lazy"];
+function calSummary() {
+  if (!model || !model.cal || model.cal.every((v) => v === 0)) return "Not calibrated";
+  let b = 0;
+  model.cal.forEach((v, i) => { if (Math.abs(v) > Math.abs(model.cal[b])) b = i; });
+  const v = model.cal[b];
+  return `Calibrated. Largest correction ${v > 0 ? "+" : ""}${v.toFixed(1)} dB (band ${b})`;
+}
+function updateSummaries() {
+  if (netState) $("sum1").textContent = netState.state === "connected" ? `Connected to ${netState.ssid}` : "Not connected";
+  if (!model) return;
+  $("sum2").textContent = `Gain ${model.audio.gain}, squelch ${model.audio.squelch}, AGC ${AGC_NAMES[model.audio.agc]}`;
+  $("sum3").textContent = calSummary();
+  const active = model.eq.filter((f) => f.on && f.gain !== 0).length;
+  $("sum4").textContent = active ? `${active} filter${active > 1 ? "s" : ""} active` : "Flat";
+  const trims = model.trim.filter((v) => v !== 0).length;
+  $("sum5").textContent = trims ? `${trims} band${trims > 1 ? "s" : ""} trimmed` : "No trims";
+  $("sum6").textContent = `AGC ${AGC_NAMES[model.audio.agc]}`;
+}
 
 // ---- EQ ----
 const TYPES = [["lowshelf", "Low shelf"], ["peaking", "Peak"], ["highshelf", "High shelf"]];
@@ -244,10 +405,11 @@ function dragOn(c, down, move, up) {
   c.addEventListener("pointercancel", end);
 }
 
+let dragFilter = -1;
 function drawCurve() {
-  if (!model || !info) return;
+  if (!model || !info || !visible($("curve"))) return;
   const { g, w, h } = fitCanvas($("curve"));
-  const x = (f) => fToX(f, w), y = (db) => eqY(db, h), dbMax = EQ_DB;
+  const x = (f) => fToX(f, w), y = (db) => eqY(db, h);
   g.clearRect(0, 0, w, h);
   g.strokeStyle = "#333"; g.fillStyle = "#777"; g.font = "11px system-ui"; g.lineWidth = 1;
   for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { g.beginPath(); g.moveTo(x(f), 0); g.lineTo(x(f), h); g.stroke(); }
@@ -276,7 +438,6 @@ function drawCurve() {
   g.globalAlpha = 1; g.textAlign = "start"; g.textBaseline = "alphabetic";
 }
 
-let dragFilter = -1;
 function filterAt(px, py) {
   const c = $("curve"), w = c.clientWidth, h = c._h;
   let best = -1, bestD = 16;
@@ -346,18 +507,19 @@ function eqRow(i) {
 }
 
 function loadEq() {
-  const rows = $("eqrows");
-  rows.replaceChildren(...model.eq.map((_, i) => eqRow(i)));
+  $("eqrows").replaceChildren(...model.eq.map((_, i) => eqRow(i)));
   drawCurve();
 }
 
-// ---- live ----
+// ---- live: bars and difference from pink ----
 const energyAvg = new Array(BANDS).fill(0);
 const AVG_ALPHA = 1 - Math.exp(-0.1 / 2);  // 2 s time constant at 10 frames/s
 let lastBands = new Array(BANDS).fill(0);
 
 function drawBars() {
-  const { g, w, h } = fitCanvas($("bars"));
+  const c = $("bars");
+  if (!visible(c)) return;
+  const { g, w, h } = fitCanvas(c);
   g.clearRect(0, 0, w, h);
   const bw = w / BANDS;
   lastBands.forEach((v, i) => {
@@ -367,26 +529,50 @@ function drawBars() {
   });
 }
 
-function drawDeviation() {
-  if (!info) return;
-  const { g, w, h } = fitCanvas($("dev"));
-  g.clearRect(0, 0, w, h);
-  const dbMax = 12, y = (db) => h / 2 - (h / 2 - 4) * Math.max(-1, Math.min(1, db / dbMax));
-  g.fillStyle = "#2a2a2a"; g.fillRect(0, y(3), w, y(-3) - y(3));
-  g.strokeStyle = "#555"; g.beginPath(); g.moveTo(0, y(0)); g.lineTo(w, y(0)); g.stroke();
-  if (energyAvg.some((e) => e < 1)) { $("worst").textContent = "–"; $("devnote").textContent = "Too quiet to compare"; return; }
+// Returns the difference of each band from pink noise in dB, or null if too quiet to compare.
+function deviation() {
+  if (!info || energyAvg.some((e) => e < 0.05)) return null;
   const db = energyAvg.map((e) => 20 * Math.log10(e));
   const mean = db.reduce((a, b) => a + b, 0) / BANDS;
-  const dev = db.map((d, i) => d - mean - info.pinkRef[i]);
+  return db.map((d, i) => d - mean - info.pinkRef[i]);
+}
+
+function drawDeviation() {
+  const dev = deviation();
+  for (const c of $$("canvas.dev")) {
+    if (!visible(c)) continue;
+    const { g, w, h } = fitCanvas(c);
+    g.clearRect(0, 0, w, h);
+    const y = (db) => h / 2 - (h / 2 - 4) * Math.max(-1, Math.min(1, db / 12));
+    g.fillStyle = "#2a2a2a"; g.fillRect(0, y(3), w, y(-3) - y(3));
+    g.strokeStyle = "#555"; g.beginPath(); g.moveTo(0, y(0)); g.lineTo(w, y(0)); g.stroke();
+    if (!dev) { g.fillStyle = "#777"; g.font = "12px system-ui"; g.fillText("Too quiet to compare", 8, 16); continue; }
+    const bw = w / BANDS;
+    dev.forEach((d, i) => {
+      g.fillStyle = Math.abs(d) <= 3 ? "#5d5" : "#f90";
+      g.fillRect(i * bw + 3, Math.min(y(0), y(d)), bw - 6, Math.abs(y(d) - y(0)) || 1);
+    });
+  }
+  if (!visible($("dev3"))) return;
+  if (!dev) { setMsg($("calcheck"), ""); return; }
+  const out = dev.map((d, i) => (Math.abs(d) > 3 ? i : -1)).filter((i) => i >= 0);
+  if (!out.length) setMsg($("calcheck"), "All bands are within ±3 dB of pink noise.", "good");
+  else setMsg($("calcheck"), `Band${out.length > 1 ? "s" : ""} ${out.join(", ")} ${out.length > 1 ? "are" : "is"} more than 3 dB from pink noise.`, "warn");
+}
+
+function drawCalCorrection() {
+  const c = $("calcorr");
+  if (!model || !visible(c)) return;
+  const { g, w, h } = fitCanvas(c);
+  g.clearRect(0, 0, w, h);
+  const y = (db) => h / 2 - (h / 2 - 4) * clamp(db / 12, -1, 1);
+  g.strokeStyle = "#555"; g.beginPath(); g.moveTo(0, y(0)); g.lineTo(w, y(0)); g.stroke();
+  g.fillStyle = "#777"; g.font = "11px system-ui"; g.fillText("+12", 2, 11); g.fillText("−12", 2, h - 3);
   const bw = w / BANDS;
-  let worst = 0;
-  dev.forEach((d, i) => {
-    worst = Math.max(worst, Math.abs(d));
-    g.fillStyle = Math.abs(d) <= 3 ? "#5d5" : "#f90";
+  model.cal.forEach((d, i) => {
+    g.fillStyle = Math.abs(d) >= 11.95 ? "#f55" : "#f90";
     g.fillRect(i * bw + 3, Math.min(y(0), y(d)), bw - 6, Math.abs(y(d) - y(0)) || 1);
   });
-  $("worst").textContent = worst.toFixed(1) + " dB";
-  $("devnote").textContent = "";
 }
 
 // ---- spectrum ----
@@ -410,26 +596,29 @@ function onSpectrum(buf) {
 
 function drawSpectrum() {
   if (!info) return;
-  const { g, w, h } = fitCanvas($("spec"));
   const fs = info.sampleRate;
-  const x = (f) => fToX(f, w), y = (db) => (h - 14) * (specTop - db) / SPEC_RANGE;
-  g.clearRect(0, 0, w, h);
-  g.font = "11px system-ui"; g.lineWidth = 1;
-  g.strokeStyle = "#1e2a30";
-  for (const [from] of info.bandBins.slice(1)) { const bx = x(from * fs / 512); g.beginPath(); g.moveTo(bx, 0); g.lineTo(bx, h - 14); g.stroke(); }
-  g.strokeStyle = "#333"; g.fillStyle = "#777";
-  freqLabels(g, x, w, h);
-  for (let db = Math.floor(specTop / 10) * 10; db > specTop - SPEC_RANGE; db -= 10) { g.beginPath(); g.moveTo(0, y(db)); g.lineTo(w, y(db)); g.stroke(); g.fillText(db + " dB", 2, y(db) + 11); }
-  const line = (arr, color) => {
-    g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
-    for (let i = 1; i < NBINS; i++) {
-      const px = x(i * fs / 512), py = Math.min(h - 14, y(arr[i]));
-      i > 1 ? g.lineTo(px, py) : g.moveTo(px, py);
-    }
-    g.stroke();
-  };
-  line(specRaw, "#888");
-  line(specCorr, "#0dd");
+  for (const c of $$("canvas.spec")) {
+    if (!visible(c)) continue;
+    const { g, w, h } = fitCanvas(c);
+    const x = (f) => fToX(f, w), y = (db) => (h - 14) * (specTop - db) / SPEC_RANGE;
+    g.clearRect(0, 0, w, h);
+    g.font = "11px system-ui"; g.lineWidth = 1;
+    g.strokeStyle = "#1e2a30";
+    for (const [from] of info.bandBins.slice(1)) { const bx = x(from * fs / 512); g.beginPath(); g.moveTo(bx, 0); g.lineTo(bx, h - 14); g.stroke(); }
+    g.strokeStyle = "#333"; g.fillStyle = "#777";
+    freqLabels(g, x, w, h);
+    for (let db = Math.floor(specTop / 10) * 10; db > specTop - SPEC_RANGE; db -= 10) { g.beginPath(); g.moveTo(0, y(db)); g.lineTo(w, y(db)); g.stroke(); g.fillText(db + " dB", 2, y(db) + 11); }
+    const line = (arr, color) => {
+      g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
+      for (let i = 1; i < NBINS; i++) {
+        const px = x(i * fs / 512), py = Math.min(h - 14, y(arr[i]));
+        i > 1 ? g.lineTo(px, py) : g.moveTo(px, py);
+      }
+      g.stroke();
+    };
+    line(specRaw, "#888");
+    line(specCorr, "#0dd");
+  }
 }
 
 // ---- bar trims ----
@@ -439,7 +628,7 @@ const trimDbAtY = (y, h) => TRIM_MAX - (y - 10) / (h - 20) * (TRIM_MAX - TRIM_MI
 let dragBand = -1;
 
 function drawTrim() {
-  if (!model) return;
+  if (!model || !visible($("trim"))) return;
   const { g, w, h } = fitCanvas($("trim"));
   const bw = w / BANDS;
   g.clearRect(0, 0, w, h);
@@ -486,12 +675,11 @@ function connectLive() {
     if (ev.data instanceof ArrayBuffer) { onSpectrum(ev.data); return; }
     const m = JSON.parse(ev.data);
     lastBands = m.b;
-    drawTrim();
     m.e.forEach((e, i) => { energyAvg[i] += AVG_ALPHA * (e - energyAvg[i]); });
-    $("vol").textContent = Math.round(m.v);
-    $("major").textContent = m.f;
-    if (m.p) { $("peak").classList.add("on"); setTimeout(() => $("peak").classList.remove("on"), 120); }
-    drawBars(); drawDeviation();
+    for (const el of $$(".vol")) el.textContent = Math.round(m.v);
+    for (const el of $$(".major")) el.textContent = m.f;
+    if (m.p) for (const el of $$(".peak")) { el.classList.add("on"); setTimeout(() => el.classList.remove("on"), 120); }
+    drawTrim(); drawBars(); drawDeviation();
   };
   ws.onclose = () => setTimeout(connectLive, 1000);
 }
@@ -501,37 +689,49 @@ async function pollCal() {
   const c = await api("/api/calibrate");
   $("calbar").style.width = Math.round(c.progress * 100) + "%";
   $("calstart").disabled = c.state === "running";
-  if (c.state === "running") { setMsg($("calmsg"), "Measuring… keep the pink noise playing."); setTimeout(pollCal, 500); return; }
-  if (c.state === "done") setMsg($("calmsg"), "Calibrated. The orange line shows the correction.", "good");
-  else if (c.state === "error") setMsg($("calmsg"), c.message, "bad");
-  model = await api("/api/settings"); drawCurve();
+  if (c.state === "running") { setMsg($("calmsg"), "Measuring. Keep the pink noise on and the room quiet."); setTimeout(pollCal, 500); return; }
+  model = await api("/api/settings");
+  if (c.state === "done" && calJustRan) {
+    setMsg($("calmsg"), "Calibration is complete. Keep the pink noise on and look at the difference chart.", "good");
+    $("step4").open = true;
+  } else if (c.state === "error") setMsg($("calmsg"), c.message + ".", "bad");
+  calJustRan = false;
+  drawCurve(); drawCalCorrection(); updateSummaries();
 }
-$("calstart").onclick = async () => { await api("/api/calibrate/start", {}); setTimeout(pollCal, 300); };
+let calJustRan = false;
+$("calstart").onclick = async () => { calJustRan = true; await api("/api/calibrate/start", {}); setTimeout(pollCal, 300); };
 $("calreset").onclick = async () => {
-  if (!confirm("Remove the stored calibration?")) return;
+  if (!confirm("Remove the stored calibration? You must play pink noise again to make a new one.")) return;
   await api("/api/calibrate/reset", {});
-  setMsg($("calmsg"), "Calibration removed.");
+  setMsg($("calmsg"), "The calibration is removed.");
   setTimeout(pollCal, 300);
 };
 
+// ---- status and Wi-Fi ----
 let pendingSsid = null;
+let lastPackets = null;
 
 async function refreshStatus() {
   try {
     const s = await api("/api/status");
-    const wifi = { connected: `Connected to ${s.ssid} (${s.rssi} dBm, channel ${s.channel})`,
-                   connecting: s.ssid ? `Connecting to ${s.ssid}…` : "Not set up",
-                   setup_ap: s.ssid ? `Cannot reach ${s.ssid}; setup network "${s.apSsid}" is open` : `Not set up; setup network "${s.apSsid}" is open` }[s.state];
+    const first = netState === null;
+    netState = s;
+    const wifi = { connected: `${s.ssid} (${s.rssi} dBm)`,
+                   connecting: s.ssid ? `connecting to ${s.ssid}` : "not set",
+                   setup_ap: s.ssid ? `cannot connect to ${s.ssid}. Setup network "${s.apSsid}" is open` : `not set. Setup network "${s.apSsid}" is open` }[s.state];
     $("st-wifi").textContent = wifi;
-    $("st-ip").textContent = s.state === "connected" ? `${s.ip}  (http://${s.hostname}.local/)` : (s.ip || "–");
-    $("st-packets").textContent = s.packets;
+    $("st-ip").textContent = s.state === "connected" ? `${s.ip} (http://${s.hostname}.local/)` : (s.ip || "–");
+    if (lastPackets !== null) $("st-rate").textContent = `${((s.packets - lastPackets.n) / ((Date.now() - lastPackets.t) / 1000)).toFixed(0)} packets/s`;
+    lastPackets = { n: s.packets, t: Date.now() };
     if ($("ssid").value === "" && s.ssid && document.activeElement !== $("ssid")) $("ssid").value = s.ssid;
+    if (first) { $("step1").open = s.state !== "connected"; $("step2").open = s.state === "connected"; redrawAll(); }
     if (pendingSsid && s.state === "connected" && s.ssid === pendingSsid) {
-      setMsg($("wifi-msg"), `Connected. New address: http://${s.ip}/ or http://${s.hostname}.local/ — this setup network closes in about a minute.`, "good");
+      setMsg($("wifi-msg"), `Connected. The new address is http://${s.ip}/ or http://${s.hostname}.local/. The setup network closes in approximately one minute.`, "good");
       pendingSsid = null;
     }
+    updateSummaries();
   } catch (e) {
-    $("st-wifi").textContent = "Device not reachable";
+    $("st-wifi").textContent = "the sender does not answer";
   }
 }
 
@@ -544,9 +744,9 @@ async function scan() {
       if (!r.scanning) { showNets(r.networks || []); $("scan-msg").textContent = ""; return; }
       await new Promise((ok) => setTimeout(ok, 700));
     }
-    $("scan-msg").textContent = "Scan timed out";
+    $("scan-msg").textContent = "The scan did not finish.";
   } catch (e) {
-    $("scan-msg").textContent = "Scan failed: " + e.message;
+    $("scan-msg").textContent = "The scan failed: " + e.message;
   } finally {
     $("scan").disabled = false;
   }
@@ -564,10 +764,10 @@ function showNets(nets) {
     const li = document.createElement("li");
     const name = document.createElement("span");
     name.textContent = n.ssid + (n.open ? " (open)" : "");
-    const info = document.createElement("span");
-    info.className = "dim";
-    info.textContent = `${n.band}  ${n.rssi} dBm`;
-    li.append(name, info);
+    const meta = document.createElement("span");
+    meta.className = "dim";
+    meta.textContent = `${n.band}  ${n.rssi} dBm`;
+    li.append(name, meta);
     li.onclick = () => {
       for (const x of list.children) x.classList.remove("sel");
       li.classList.add("sel");
@@ -577,7 +777,7 @@ function showNets(nets) {
     };
     list.append(li);
   }
-  if (!best.size) $("scan-msg").textContent = "No networks found";
+  if (!best.size) $("scan-msg").textContent = "No networks found.";
 }
 
 $("scan").onclick = scan;
@@ -587,7 +787,7 @@ $("wifi-form").onsubmit = async (ev) => {
   const ssid = $("ssid").value.trim();
   const password = $("password").value;
   if (password && (password.length < 8 || password.length > 63)) {
-    setMsg($("wifi-msg"), "The password must be 8 to 63 characters.", "bad");
+    setMsg($("wifi-msg"), "The password must have 8 to 63 characters.", "bad");
     return;
   }
   $("save").disabled = true;
@@ -595,7 +795,7 @@ $("wifi-form").onsubmit = async (ev) => {
     await api("/api/wifi", { ssid, password });
     pendingSsid = ssid;
     $("password").value = "";
-    setMsg($("wifi-msg"), `Saved. Connecting to ${ssid}… If you use this page through the setup network, stay on this page to see the new address.`);
+    setMsg($("wifi-msg"), `Saved. The sender connects to ${ssid}. If you use the setup network, stay on this page to see the new address.`);
   } catch (e) {
     setMsg($("wifi-msg"), "Not saved: " + e.message, "bad");
   } finally {
@@ -603,15 +803,19 @@ $("wifi-form").onsubmit = async (ev) => {
   }
 };
 
+function redrawAll() { drawCurve(); drawBars(); drawDeviation(); drawTrim(); drawSpectrum(); drawCalCorrection(); }
+for (const d of $$("details")) d.addEventListener("toggle", redrawAll);
+window.addEventListener("resize", redrawAll);
+
 async function init() {
   info = await api("/api/info");
   model = await api("/api/settings");
   if (!Array.isArray(model.trim) || model.trim.length !== BANDS) model.trim = new Array(BANDS).fill(0);
-  loadAudio(); loadEq(); drawTrim();
+  loadAudio(); loadEq();
+  updateSummaries(); redrawAll();
   connectLive();
   pollCal().catch(() => {});
 }
-window.addEventListener("resize", () => { drawCurve(); drawBars(); drawDeviation(); drawTrim(); drawSpectrum(); });
 init().catch((e) => console.error(e));
 refreshStatus();
 setInterval(refreshStatus, 2000);
