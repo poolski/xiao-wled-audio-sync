@@ -104,6 +104,16 @@ float unscale_band(float bar, int i, uint8_t mode) {
 }
 }  // namespace
 
+namespace {
+float balance_band_gain(float lvl, float lvlDb, float meanDb, float target, float strength, int b, uint8_t mode) {
+  float gainDb = strength * 20.0f * std::log10(unscale_band(target, b, mode) / lvl);
+  const float below = meanDb - lvlDb;
+  if (below > 18.0f && gainDb > 0) gainDb *= std::clamp((30.0f - below) / 12.0f, 0.0f, 1.0f);
+  gainDb = std::clamp(gainDb, -12.0f, 12.0f);
+  return std::pow(10.0f, gainDb / 20.0f);
+}
+}  // namespace
+
 void compute_balance_gains(const float level[kBands], float strength, uint8_t mode, float out[kBands]) {
   float maxLevel = 0;
   for (int b = 0; b < kBands; b++) maxLevel = std::max(maxLevel, level[b]);
@@ -120,12 +130,48 @@ void compute_balance_gains(const float level[kBands], float strength, uint8_t mo
   if (target <= 1.0f) target = 1.0f;
   for (int b = 0; b < kBands; b++) {
     const float lvl = std::max(level[b], minLevel);
-    float gainDb = strength * 20.0f * std::log10(unscale_band(target, b, mode) / lvl);
-    const float below = meanDb - 20.0f * std::log10(lvl);
-    if (below > 18.0f && gainDb > 0) gainDb *= std::clamp((30.0f - below) / 12.0f, 0.0f, 1.0f);
-    gainDb = std::clamp(gainDb, -12.0f, 12.0f);
-    out[b] = std::pow(10.0f, gainDb / 20.0f);
+    out[b] = balance_band_gain(lvl, 20.0f * std::log10(lvl), meanDb, target, strength, b, mode);
   }
+}
+
+bool BalanceSolver::step(const float level[kBands], float strength, uint8_t mode, float out[kBands]) {
+  constexpr int kHalf = kBands / 2, kPerGainStep = kBands / (kSteps - 2);
+  if (step_ == 0) {
+    float maxLevel = 0;
+    for (int b = 0; b < kBands; b++) maxLevel = std::max(maxLevel, level[b]);
+    if (maxLevel <= 0) {
+      for (int b = 0; b < kBands; b++) out[b] = 1.0f;
+      return true;
+    }
+    const float minLevel = maxLevel * 1e-4f;
+    for (int b = 0; b < kBands; b++) level_[b] = std::max(level[b], minLevel);
+    for (int b = 0; b < kBands; b++) rawLevel_[b] = level[b];
+    strength_ = strength;
+    mode_ = mode;
+  }
+  if (step_ < 2) {  // dB level and bar of half of the bands
+    for (int b = step_ * kHalf; b < (step_ + 1) * kHalf; b++) {
+      db_[b] = 20.0f * std::log10(level_[b]);
+      bar_[b] = std::max(scale_band(rawLevel_[b], b, mode_), 0.0f);
+    }
+    if (step_ == 1) {
+      meanDb_ = 0;
+      target_ = 0;
+      for (int b = 0; b < kBands; b++) {
+        meanDb_ += db_[b] / kBands;
+        target_ += bar_[b] / kBands;
+      }
+      if (target_ <= 1.0f) target_ = 1.0f;
+    }
+  } else {  // gains of a quarter of the bands
+    const int first = (step_ - 2) * kPerGainStep;
+    for (int b = first; b < first + kPerGainStep; b++)
+      gain_[b] = balance_band_gain(level_[b], db_[b], meanDb_, target_, strength_, b, mode_);
+  }
+  if (++step_ < kSteps) return false;
+  step_ = 0;
+  std::memcpy(out, gain_, sizeof(gain_));
+  return true;
 }
 
 float AudioDsp::riseKeep() const {
@@ -364,8 +410,7 @@ void AudioDsp::fft_and_bands() {
 void AudioDsp::post_process(bool noiseGateOpen) {
   const bool agc = params_.agcMode > 0;
   const bool balance = params_.balance > 0;
-  // powf and log10f are slow without an FPU: new balance gains every 4th block only.
-  if (balance && ++balanceTick_ % 4 == 0) compute_balance_gains(balanceLevel_, params_.balance / 100.0f, params_.scale, balanceGain_);
+  if (balance) balanceSolver_.step(balanceLevel_, params_.balance / 100.0f, params_.scale, balanceGain_);
   for (int i = 0; i < kBands; i++) {
     if (noiseGateOpen) {
       fftCalc_[i] *= kFftResultPink[i];

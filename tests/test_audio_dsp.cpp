@@ -525,7 +525,32 @@ static void test_balance_holds_when_gate_closed() {
   for (int b = 0; b < kBands; b++) CHECK_NEAR(after[b], before[b], 0.01 * before[b]);
 }
 
-TEST_MAIN(test_balance_zero_keeps_bars(); test_balance_evens_tilted_input(); test_balance_gain_limits();
+// The balance work is spread over BalanceSolver::kSteps blocks; the result equals the one-pass computation.
+static void test_balance_solver_matches_full() {
+  float level[kBands];
+  for (int b = 0; b < kBands; b++) level[b] = 40.0f * std::pow(10.0f, (float)((b * 7) % 11 - 5) / 10.0f);
+  level[9] = 0.001f;  // near-empty band
+  for (uint8_t mode = 0; mode <= 3; mode++) {
+    float ref[kBands], got[kBands];
+    compute_balance_gains(level, 0.7f, mode, ref);
+    BalanceSolver solver;
+    int calls = 0;
+    bool done = false;
+    while (!done && calls < 20) {
+      done = solver.step(level, 0.7f, mode, got);
+      calls++;
+    }
+    CHECK(done && calls == BalanceSolver::kSteps);
+    for (int b = 0; b < kBands; b++) CHECK_NEAR(got[b], ref[b], 1e-5);
+  }
+  float zero[kBands] = {}, got[kBands];
+  BalanceSolver solver;
+  CHECK(solver.step(zero, 1.0f, 3, got));  // nothing measured: gains 1 at once
+  for (int b = 0; b < kBands; b++) CHECK_NEAR(got[b], 1.0, 1e-6);
+}
+
+TEST_MAIN(test_balance_solver_matches_full();
+          test_balance_zero_keeps_bars(); test_balance_evens_tilted_input(); test_balance_gain_limits();
           test_balance_gain_rule(); test_balance_holds_when_gate_closed();
           test_default_keep_factors(); test_scale_modes_match_wled(); test_default_bars_unchanged();
           test_long_fall_decays_slower(); test_long_rise_rises_slower(); test_downscale_only_when_scaled();

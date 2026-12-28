@@ -19,6 +19,21 @@ float scale_band(float avg, int band, uint8_t mode);
 // All levels 0: gains 1.
 void compute_balance_gains(const float level[kBands], float strength, uint8_t mode, float out[kBands]);
 
+// compute_balance_gains() spread over kSteps calls, one per audio block, to keep the slow math (no FPU) out
+// of any single block. The levels are copied at the first step. step() returns true and writes out when a
+// new set of gains is ready (at once, with gains 1, while all levels are 0).
+class BalanceSolver {
+ public:
+  static constexpr int kSteps = 6;
+  bool step(const float level[kBands], float strength, uint8_t mode, float out[kBands]);
+
+ private:
+  int step_ = 0;
+  float rawLevel_[kBands], level_[kBands], db_[kBands], bar_[kBands], gain_[kBands];
+  float strength_ = 0, meanDb_ = 0, target_ = 1;
+  uint8_t mode_ = 0;
+};
+
 class AudioDsp {
  public:
   static constexpr int kBlock = 512;
@@ -101,7 +116,7 @@ class AudioDsp {
   float balanceA_ = 0;              // follower step per block
   float balanceLevel_[kBands] = {};  // slow level of each band after gain, while the gate is open
   float balanceGain_[kBands];
-  unsigned balanceTick_ = 0;
+  BalanceSolver balanceSolver_;
 
   float window_[kBlock];
   float buf_[kBlock];
