@@ -16,6 +16,7 @@ struct Settings {
   AudioDsp::Params audio;
   EqFilter eq[kEqFilters];
   float bandCalDb[kBands];
+  float barTrimDb[kBands];  // applied to the sent 0..255 bars, before their limit
 };
 
 Settings default_settings();

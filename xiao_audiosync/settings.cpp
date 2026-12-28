@@ -41,6 +41,7 @@ Settings default_settings() {
   s.eq[3] = EqFilter{true, FilterType::Peaking, 3000.0f, 0.0f, 1.0f};
   s.eq[4] = EqFilter{true, FilterType::HighShelf, 6000.0f, 0.0f, 0.707f};
   std::fill(s.bandCalDb, s.bandCalDb + kBands, 0.0f);
+  std::fill(s.barTrimDb, s.barTrimDb + kBands, 0.0f);
   return s;
 }
 
@@ -67,6 +68,8 @@ std::string settings_to_json(const Settings& s, bool includePassword) {
   }
   JsonArray cal = doc["cal"].to<JsonArray>();
   for (float v : s.bandCalDb) cal.add(v);
+  JsonArray trim = doc["trim"].to<JsonArray>();
+  for (float v : s.barTrimDb) trim.add(v);
   std::string out;
   serializeJson(doc, out);
   return out;
@@ -111,6 +114,13 @@ bool settings_from_json(const std::string& json, Settings& inOut) {
     for (JsonVariantConst v : doc["cal"].as<JsonArrayConst>()) {
       if (i >= kBands) break;
       read_clamped(v, s.bandCalDb[i++], -12, 12);
+    }
+  }
+  if (doc["trim"].is<JsonArrayConst>()) {
+    int i = 0;
+    for (JsonVariantConst v : doc["trim"].as<JsonArrayConst>()) {
+      if (i >= kBands) break;
+      read_clamped(v, s.barTrimDb[i++], -24, 12);
     }
   }
 

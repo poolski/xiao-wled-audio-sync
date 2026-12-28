@@ -11,7 +11,7 @@ static bool same(const Settings& a, const Settings& b) {
   for (int i = 0; i < kEqFilters; i++)
     eq = eq && a.eq[i].enabled == b.eq[i].enabled && a.eq[i].type == b.eq[i].type &&
          a.eq[i].freqHz == b.eq[i].freqHz && a.eq[i].gainDb == b.eq[i].gainDb && a.eq[i].q == b.eq[i].q;
-  for (int i = 0; i < kBands; i++) eq = eq && a.bandCalDb[i] == b.bandCalDb[i];
+  for (int i = 0; i < kBands; i++) eq = eq && a.bandCalDb[i] == b.bandCalDb[i] && a.barTrimDb[i] == b.barTrimDb[i];
   return eq;
 }
 
@@ -27,6 +27,7 @@ static Settings changed() {
   s.audio.agcMode = 2;
   s.eq[2] = EqFilter{true, FilterType::Peaking, 1500.0f, 4.5f, 1.4f};
   s.bandCalDb[9] = -6.1f;
+  s.barTrimDb[14] = -9.5f;
   return s;
 }
 
@@ -42,6 +43,7 @@ static void test_defaults() {
   CHECK(s.eq[4].type == FilterType::HighShelf && s.eq[4].freqHz == 6000.0f && s.eq[4].q == 0.707f);
   for (int i = 0; i < kEqFilters; i++) CHECK(s.eq[i].gainDb == 0.0f);
   for (int i = 0; i < kBands; i++) CHECK(s.bandCalDb[i] == 0.0f);
+  for (int i = 0; i < kBands; i++) CHECK(s.barTrimDb[i] == 0.0f);
 }
 
 static void test_round_trip() {
@@ -96,6 +98,15 @@ static void test_unknown_filter_type_is_ignored() {
   CHECK(b.eq[0].gainDb == 3.0f);
 }
 
+static void test_trim_is_clamped_and_partial_arrays_keep_the_rest() {
+  Settings b = changed();
+  CHECK(settings_from_json(R"({"trim":[-30,13,-3.5]})", b));
+  CHECK(b.barTrimDb[0] == -24.0f);
+  CHECK(b.barTrimDb[1] == 12.0f);
+  CHECK(b.barTrimDb[2] == -3.5f);
+  CHECK(b.barTrimDb[14] == -9.5f);
+}
+
 static void test_wifi_request_sets_credentials() {
   Settings s = changed();
   CHECK(apply_wifi_request(R"({"ssid":"friend-net","password":"12345678"})", s));
@@ -131,4 +142,5 @@ static void test_wifi_request_rejects_bad_input() {
 TEST_MAIN(test_wifi_request_sets_credentials(); test_wifi_request_empty_password_same_ssid_keeps_password();
           test_wifi_request_empty_password_new_ssid_is_open_network(); test_wifi_request_rejects_bad_input();
           test_defaults(); test_round_trip(); test_password_hidden_and_kept(); test_garbage_leaves_settings_unchanged();
-          test_missing_keys_keep_values(); test_out_of_range_values_are_clamped(); test_unknown_filter_type_is_ignored();)
+          test_missing_keys_keep_values(); test_out_of_range_values_are_clamped(); test_unknown_filter_type_is_ignored();
+          test_trim_is_clamped_and_partial_arrays_keep_the_rest();)
