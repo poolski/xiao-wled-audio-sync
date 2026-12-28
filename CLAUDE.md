@@ -37,8 +37,10 @@ remotely through the UI.
     that finds `_wled._tcp` boards by mDNS every 5 min (results merged; mDNS answers are unreliable) and
     reads `/json/info` of each board and unicast target every 30 s. Read-only.
   - `ha_mqtt.*` (pure): Home Assistant discovery configs, `<host>/<entity>/set` commands, `MusicDetector`.
-    `mqtt.*`: esp-mqtt client from `Settings::mqtt`; restarts when the config changes; a low-priority task
-    "mqttpub" sends with `esp_mqtt_client_publish()` (enqueued messages leave at only 1 per second).
+    `mqtt.*`: esp-mqtt client from `Settings::mqtt`. The task "mqtt" (prio 1) owns the client: start, stop
+    (publishes "offline" first), subscribe and publish with `esp_mqtt_client_publish()` (enqueued messages
+    leave at only 1 per second). These calls block for up to 10 s on a bad broker, so the main loop only
+    posts the wanted config and queues states. esp-mqtt's own task runs at prio 2 (below audio).
   - `version.h`: `XAS_VERSION` from the build flag, "dev" without it.
 - `web/index.html`: the whole UI (one file). Home card (status, "Send sound to the lights" pause switch,
   Response preset, live bars), then a collapsed "Advanced setup" with six numbered steps (Connect, Set the
@@ -127,6 +129,7 @@ Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{sq
   (off/normal/vivid/lazy), button `restart`, binary_sensor `music`, sensor `level` (volume after the gate,
   at most 1/s), `receivers` (number receiving); diagnostic `rssi`, `ip`, `uptime`, `version` (every 60 s).
 - On `<prefix>/status` = "online" (HA restart) the device sends discovery and states again.
+- Retained commands are refused (a retained restart would loop). Non-finite numbers are refused.
 - `music`: on after 3 s of gated volume >= 2, off after `musicOffDelayS` of quiet. The squelch gates the raw
   level before the gain, so the volume is never compared with the squelch.
 - Test broker (no install needed):
@@ -149,8 +152,8 @@ Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{sq
   faster than the pink calibration target, so the top bands rarely fired (measured -8..-12 dB vs pink).
   Each band follows its own level (only while the noise gate is open) and gets the gain that brings its
   bar to the mean bar of all bands (inverse of `scale_band`, so it depends on the scaling mode), raised to
-  the strength, limited to +-12 dB, no lift for bands 18-30 dB below the mean. Gains are recomputed every
-  4th block (slow math without an FPU): dsp max rose to 12-18 ms. Trims cannot do this (they act after the
+  the strength, limited to +-12 dB, no lift for bands 18-30 dB below the mean. `BalanceSolver` spreads the
+  slow math (no FPU) over 6 blocks; all 16 gains at once every 4th block made dsp max 12-21 ms. Trims cannot do this (they act after the
   scaling threshold). Beat-based windows were rejected for now.
 - **OTA rollback.** The firmware overrides `verifyRollbackLater()` and marks a new image valid after 60 s
   with audio running, or before a restart requested by the web UI. A crash or power cut earlier boots the
@@ -206,7 +209,9 @@ Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{sq
   - The page has never been checked in a real browser by an agent; Kyrill checks it.
   - After an OTA restart the Wi-Fi rejoin took 6 s, 87 s, and once did not happen until Kyrill acted.
     Cause unknown.
-  - DSP max reached 21.4 ms (budget 23.2) with the balance on; spread the balance gain work if it grows.
+  - DSP max (wall time) is 10-22 ms with Wi-Fi and the web UI busy, also with the balance off; 6-8 ms
+    without network traffic. Blocks stay at 215/5 s.
+  - The NVS save 2 s after a settings change stalls the main loop for about 0.28 s (about 13 packets).
   - MQTT power-cut LWT (45 s) and "music off" on the device are not tested (the room was not quiet).
   - The XIAO stopped responding on USB twice while the DSP was overloaded; not seen since the integer
     FFT. Cause not confirmed.
