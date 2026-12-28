@@ -8,7 +8,6 @@
 #include <deque>
 #include <map>
 #include <mutex>
-#include <utility>
 #include <vector>
 
 #include "app.h"
@@ -18,38 +17,65 @@
 #include "version.h"
 #include "web.h"
 
+// Threads: the main loop decides what the client should be (Want) and makes the state messages; the "mqtt"
+// task owns the esp-mqtt client (start, stop, subscribe, publish), because these calls can block for
+// seconds when the broker is slow or unreachable and the main loop sends the sync every 22 ms. The esp-mqtt
+// event task only sets flags and queues incoming messages.
 namespace {
 constexpr uint32_t kConfigCheckMs = 1000;
 constexpr uint32_t kStateCheckMs = 250;
 constexpr uint32_t kLevelMinMs = 1000;
 constexpr uint32_t kDiagnosticsMs = 60000;
+constexpr size_t kMaxOutgoing = 64;
 
 enum class Err : int { None, Unreachable, Refused, Auth };
 
-constexpr size_t kMaxOutgoing = 64;
+struct Want {
+  bool on = false;
+  MqttSettings m;
+  std::string host;
+};
 
-// The client handle is created and destroyed in the main loop and used by the publish task.
-std::mutex clientLock;
-esp_mqtt_client_handle_t client = nullptr;
-TaskHandle_t pubTask = nullptr;
-std::mutex outLock;
-std::deque<HaMessage> outgoing;
-MqttSettings active;  // config of the running client
-std::string activeHost;
-std::atomic<bool> running{false};  // a client exists (read by the web task)
-std::atomic<bool> connected{false};
-std::atomic<bool> justConnected{false};
-std::atomic<int> lastError{(int)Err::None};
-
-std::mutex queueLock;
-std::vector<std::pair<std::string, std::string>> queue;  // incoming topic, payload
-
-std::map<std::string, std::string> published;  // state topic -> last payload sent
-MusicDetector music;
+struct Incoming {
+  std::string topic, payload;
+  bool retain;
+};
 
 bool same_config(const MqttSettings& a, const MqttSettings& b) {
   return a.enabled == b.enabled && a.host == b.host && a.port == b.port && a.user == b.user &&
          a.password == b.password && a.prefix == b.prefix;
+}
+
+bool same_want(const Want& a, const Want& b) { return a.on == b.on && a.host == b.host && same_config(a.m, b.m); }
+
+// Shared between the tasks.
+TaskHandle_t task = nullptr;
+std::mutex wantLock;
+Want want;
+std::atomic<uint32_t> wantGen{0};
+std::atomic<bool> running{false};
+std::atomic<bool> connected{false};
+std::atomic<bool> justConnected{false};
+std::atomic<bool> announceRequested{false};
+std::atomic<bool> resendStates{false};
+std::atomic<int> lastError{(int)Err::None};
+std::mutex inLock;
+std::vector<Incoming> incoming;
+std::mutex outLock;
+std::deque<HaMessage> outgoing;
+
+// Owned by the mqtt task.
+esp_mqtt_client_handle_t client = nullptr;
+Want active;
+uint32_t activeGen = 0;
+
+// Owned by the main loop.
+Want posted;
+std::map<std::string, std::string> published;  // state topic -> last payload sent
+MusicDetector music;
+
+void wake() {
+  if (task) xTaskNotifyGive(task);
 }
 
 void on_event(void*, esp_event_base_t, int32_t id, void* data) {
@@ -59,6 +85,7 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data) {
       lastError = (int)Err::None;
       connected = true;
       justConnected = true;
+      wake();
       break;
     case MQTT_EVENT_DISCONNECTED:
       connected = false;
@@ -66,8 +93,9 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data) {
     case MQTT_EVENT_DATA:
       // Commands are short; ignore messages split over several events.
       if (e->current_data_offset == 0 && e->data_len == e->total_data_len && e->data_len <= 256) {
-        std::lock_guard<std::mutex> g(queueLock);
-        if (queue.size() < 16) queue.emplace_back(std::string(e->topic, e->topic_len), std::string(e->data, e->data_len));
+        std::lock_guard<std::mutex> g(inLock);
+        if (incoming.size() < 16)
+          incoming.push_back({std::string(e->topic, e->topic_len), std::string(e->data, e->data_len), e->retain});
       }
       break;
     case MQTT_EVENT_ERROR:
@@ -85,26 +113,27 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data) {
   }
 }
 
-void stop_client() {
+// ---- mqtt task ----
+
+void task_stop() {
   if (!client) return;
-  {
-    std::lock_guard<std::mutex> g(clientLock);
-    esp_mqtt_client_destroy(client);
-    client = nullptr;
-  }
-  {
-    std::lock_guard<std::mutex> g(outLock);
-    outgoing.clear();
-  }
+  Serial.println("mqtt: stopping");
+  // A clean disconnect does not trigger the last will, so say "offline" first.
+  if (connected) esp_mqtt_client_publish(client, ha_availability_topic(active.host).c_str(), "offline", 0, 0, 1);
+  esp_mqtt_client_destroy(client);
+  client = nullptr;
   running = false;
   connected = false;
   justConnected = false;
+  std::lock_guard<std::mutex> g(outLock);
+  outgoing.clear();
 }
 
-void start_client(const MqttSettings& m, const std::string& host) {
+void task_start() {
   static std::string willTopic, clientId;
-  willTopic = ha_availability_topic(host);
-  clientId = host;
+  willTopic = ha_availability_topic(active.host);
+  clientId = active.host;
+  const MqttSettings& m = active.m;
   esp_mqtt_client_config_t cfg = {};
   cfg.broker.address.hostname = m.host.c_str();
   cfg.broker.address.port = m.port;
@@ -119,10 +148,9 @@ void start_client(const MqttSettings& m, const std::string& host) {
   cfg.session.last_will.retain = 1;
   cfg.buffer.size = 1024;
   cfg.buffer.out_size = 1536;  // discovery configs are up to about 700 bytes
-  {
-    std::lock_guard<std::mutex> g(clientLock);
-    client = esp_mqtt_client_init(&cfg);
-  }
+  cfg.task.priority = 2;       // below the audio task (5); the default is 5
+  lastError = (int)Err::None;
+  client = esp_mqtt_client_init(&cfg);
   if (!client) {
     lastError = (int)Err::Unreachable;
     return;
@@ -133,11 +161,42 @@ void start_client(const MqttSettings& m, const std::string& host) {
   Serial.printf("mqtt: connecting to %s:%u\n", m.host.c_str(), (unsigned)m.port);
 }
 
-// esp-mqtt sends enqueued messages at one per second (its poll interval), so a separate task sends them with
-// esp_mqtt_client_publish(). That call can block on a bad network; the main loop and the sync never wait for it.
-void publish_task(void*) {
+void task_publish(const HaMessage& m) {
+  // esp_mqtt_client_enqueue() would send at one message per second (the esp-mqtt poll interval).
+  if (client && connected)
+    esp_mqtt_client_publish(client, m.topic.c_str(), m.payload.c_str(), (int)m.payload.size(), 0, m.retain);
+}
+
+void task_announce() {
+  task_publish({ha_availability_topic(active.host), "online", true});
+  for (const HaMessage& m : ha_discovery(active.host, active.m.prefix, XAS_VERSION)) task_publish(m);
+  resendStates = true;  // the main loop sends every state again
+}
+
+void mqtt_task(void*) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
+    if (wantGen != activeGen) {
+      Want w;
+      {
+        std::lock_guard<std::mutex> g(wantLock);
+        w = want;
+        activeGen = wantGen;
+      }
+      if (client && !same_want(w, active)) task_stop();
+      if (w.on && !client) {
+        active = w;
+        task_start();
+      }
+      if (!w.on) lastError = (int)Err::None;
+    }
+    if (client && justConnected.exchange(false)) {
+      Serial.println("mqtt: connected");
+      esp_mqtt_client_subscribe(client, (active.host + "/+/set").c_str(), 0);
+      esp_mqtt_client_subscribe(client, (active.m.prefix + "/status").c_str(), 0);
+      task_announce();
+    }
+    if (client && announceRequested.exchange(false)) task_announce();
     for (;;) {
       HaMessage m;
       {
@@ -146,12 +205,12 @@ void publish_task(void*) {
         m = std::move(outgoing.front());
         outgoing.pop_front();
       }
-      std::lock_guard<std::mutex> g(clientLock);
-      if (client && connected)
-        esp_mqtt_client_publish(client, m.topic.c_str(), m.payload.c_str(), (int)m.payload.size(), 0, m.retain);
+      task_publish(m);
     }
   }
 }
+
+// ---- main loop ----
 
 void publish(const std::string& topic, const std::string& payload, bool retain) {
   {
@@ -159,90 +218,86 @@ void publish(const std::string& topic, const std::string& payload, bool retain) 
     if (outgoing.size() >= kMaxOutgoing) outgoing.pop_front();
     outgoing.push_back(HaMessage{topic, payload, retain});
   }
-  if (pubTask) xTaskNotifyGive(pubTask);
+  wake();
 }
 
 // Publishes payload on the state topic of entity if it differs from the last one sent.
 void publish_state(const char* entity, const std::string& payload, bool retain = true) {
-  const std::string topic = ha_state_topic(activeHost, entity);
+  const std::string topic = ha_state_topic(posted.host, entity);
   auto it = published.find(topic);
   if (it != published.end() && it->second == payload) return;
   published[topic] = payload;
   publish(topic, payload, retain);
 }
 
-void announce() {
-  publish(ha_availability_topic(activeHost), "online", true);
-  for (const HaMessage& m : ha_discovery(activeHost, active.prefix, XAS_VERSION)) publish(m.topic, m.payload, m.retain);
-  published.clear();  // send every state again
-}
-
 void publish_diagnostics(uint32_t nowMs) {
-  publish(ha_state_topic(activeHost, "rssi"), std::to_string(WiFi.RSSI()), false);
-  publish(ha_state_topic(activeHost, "ip"), net_ip(), true);
-  publish(ha_state_topic(activeHost, "uptime"), std::to_string(nowMs / 1000), false);
-  publish(ha_state_topic(activeHost, "version"), XAS_VERSION, true);
+  publish(ha_state_topic(posted.host, "rssi"), std::to_string(WiFi.RSSI()), false);
+  publish(ha_state_topic(posted.host, "ip"), net_ip(), true);
+  publish(ha_state_topic(posted.host, "uptime"), std::to_string(nowMs / 1000), false);
+  publish(ha_state_topic(posted.host, "version"), XAS_VERSION, true);
 }
 
 void handle_commands() {
-  std::vector<std::pair<std::string, std::string>> cmds;
+  std::vector<Incoming> cmds;
   {
-    std::lock_guard<std::mutex> g(queueLock);
-    cmds.swap(queue);
+    std::lock_guard<std::mutex> g(inLock);
+    cmds.swap(incoming);
   }
-  for (const auto& [topic, payload] : cmds) {
-    if (topic == active.prefix + "/status") {  // Home Assistant restarted: send discovery and states again
-      if (payload == "online") announce();
+  for (const Incoming& in : cmds) {
+    if (in.topic == posted.m.prefix + "/status") {  // Home Assistant restarted: send discovery and states again
+      if (in.payload == "online") {
+        announceRequested = true;
+        wake();
+      }
       continue;
     }
     CmdResult r;
     {
       std::lock_guard<std::mutex> g(app_settings_lock());
-      r = apply_ha_command(topic, payload, activeHost, app_settings());
+      r = apply_ha_command(in.topic, in.payload, posted.host, app_settings(), in.retain);
     }
     if (r == CmdResult::Ok) app_settings_changed();
     if (r == CmdResult::Restart) web_request_restart();
-    if (r == CmdResult::Invalid) Serial.printf("mqtt: ignored \"%s\" on %s\n", payload.c_str(), topic.c_str());
+    if (r == CmdResult::Invalid)
+      Serial.printf("mqtt: ignored \"%s\" on %s%s\n", in.payload.c_str(), in.topic.c_str(), in.retain ? " (retained)" : "");
   }
 }
 }  // namespace
 
-void mqtt_begin() { xTaskCreate(publish_task, "mqttpub", 4096, nullptr, 1, &pubTask); }
+void mqtt_begin() { xTaskCreate(mqtt_task, "mqtt", 6144, nullptr, 1, &task); }
 
 void mqtt_loop(uint32_t nowMs, float volumeSmth) {
   static uint32_t lastConfig = 0, lastState = 0, lastLevel = 0, lastDiag = 0;
   static Settings snap;
 
-  if (nowMs - lastConfig >= kConfigCheckMs || !lastConfig) {
+  if (!lastConfig || nowMs - lastConfig >= kConfigCheckMs) {
     lastConfig = nowMs | 1;
-    std::string host;
     {
       std::lock_guard<std::mutex> g(app_settings_lock());
       snap = app_settings();
     }
-    const bool want = snap.mqtt.enabled && !snap.mqtt.host.empty() && net_state() == NetState::Connected;
-    if (client && (!want || !same_config(snap.mqtt, active) || snap.hostname != activeHost)) {
-      Serial.println("mqtt: stopping");
-      stop_client();
-    }
-    if (!snap.mqtt.enabled) lastError = (int)Err::None;
-    if (want && !client) {
-      active = snap.mqtt;
-      activeHost = snap.hostname;
-      lastError = (int)Err::None;
-      start_client(active, activeHost);
+    Want w;
+    w.on = snap.mqtt.enabled && !snap.mqtt.host.empty() && net_state() == NetState::Connected;
+    w.m = snap.mqtt;
+    w.host = snap.hostname;
+    if (!same_want(w, posted)) {
+      posted = w;
+      published.clear();
+      {
+        std::lock_guard<std::mutex> g(wantLock);
+        want = w;
+        ++wantGen;
+      }
+      wake();
     }
   }
-  if (!client) return;
+  if (!posted.on) return;
 
-  if (justConnected.exchange(false)) {
-    Serial.println("mqtt: connected");
-    esp_mqtt_client_subscribe(client, (activeHost + "/+/set").c_str(), 0);
-    esp_mqtt_client_subscribe(client, (active.prefix + "/status").c_str(), 0);
-    announce();
+  handle_commands();
+  if (resendStates.exchange(false)) {
+    published.clear();
     lastDiag = 0;
   }
-  handle_commands();
 
   if (nowMs - lastState < kStateCheckMs) return;
   lastState = nowMs;
