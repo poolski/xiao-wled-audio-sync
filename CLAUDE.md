@@ -79,7 +79,8 @@ openscad --backend=manifold -o enclosure/out/xiao_audio_sync_base.stl -D 'part="
   0.15; tune with the coupon). M2 heat-set inserts: holes 3.2 x 5 mm. USB-C and the antenna cable exit
   the rear wall (antenna slot open at the top).
 - Assumed, not measured: mic PCB 1.6 mm, XIAO PCB 1.2 mm, XIAO parts 3 mm tall, U.FL position
-  (`ufl_xy`, front end, +y side). The coupon prints standing, so its pins print like the base pins.
+  side (`ufl_xy`; the end opposite the USB-C is confirmed). Run `check_lid` with `-D 'ufl_xy=[8,y]'` for y in
+  -4.9..4.9: all must be empty. The coupon prints standing, so its pins print like the base pins.
 - OrcaSlicer CLI does not slice without a full printer profile; slice in the GUI.
 
 ## HTTP API (device)
