@@ -31,13 +31,22 @@ remotely through the UI.
   - `sync_packet.h` (44-byte V2 packet), `sync_sender.*` (multicast 239.0.0.1:11988 + optional unicast).
   - `app.*`: owns DSP, settings and calibrator; audio FreeRTOS task (prio 5) and the main loop (sends
     sync every 22 ms, live frames at 10 Hz, saves settings 2 s after the last change, logs `stat:` lines).
-  - `web.*`: AsyncWebServer endpoints and `/ws` WebSocket. `web_assets.h` is GENERATED.
-- `web/index.html`: the whole UI (one file). Six numbered steps: Connect, Set the level, Calibrate,
-  Shape (EQ), Balance the bars (trims), Finish (AGC). Explanations are in Simplified Technical English.
+  - `web.*`: AsyncWebServer endpoints and `/ws` WebSocket. `web_assets.h` is GENERATED. A handler for
+    `/x` also matches `/x/...`: register longer paths first.
+  - `wled_info.*` (pure): receiver status from a WLED `/json/info`. `receivers.*`: FreeRTOS task (prio 1)
+    that finds `_wled._tcp` boards by mDNS every 5 min (results merged; mDNS answers are unreliable) and
+    reads `/json/info` of each board and unicast target every 30 s. Read-only.
+  - `version.h`: `XAS_VERSION` from the build flag, "dev" without it.
+- `web/index.html`: the whole UI (one file). Home card (status, "Send sound to the lights" pause switch,
+  Response preset, live bars), then a collapsed "Advanced setup" with six numbered steps (Connect, Set the
+  level, Calibrate, Shape (EQ), Balance the bars (trims), Finish (AGC)) and the sections Bar response,
+  Lights (receivers), Firmware, Backup and reset, Network sync. Explanations are in Simplified Technical
+  English. No browser is available to agents: check JS with `node --check` on the extracted script.
 - `tests/`: host tests (`check.h` mini framework). `tests/wled_ref/wled_decode.h` is WLED's receiver
   decode for conformance.
 - `tools/`: `embed_web.py` (gzip page -> `web_assets.h`), `virtual_brainboard.py` (UDP receiver that
-  decodes V2 packets), `gen_pink_reference.cpp`, `offline_calibrate.cpp`, `capture_usb_audio.py`.
+  decodes V2 packets; `--http 8090` (default) serves `/json/info` and advertises `_wled._tcp` with `dns-sd`;
+  `--quiet` for background use), `gen_pink_reference.cpp`, `offline_calibrate.cpp`, `capture_usb_audio.py`.
 - `spikes/`: early I2S/web-server spike; not part of the firmware.
 - `enclosure/xiao_audio_sync_case.scad`: parametric 3D-printed case (base, front panel, lid). Spec and
   plan: Serena memories `specs/xiao-audio-sync-enclosure`, `plans/xiao-audio-sync-enclosure` (project `keni`).
@@ -89,17 +98,30 @@ openscad --backend=manifold -o enclosure/out/xiao_audio_sync_base.stl -D 'part="
 
 ## HTTP API (device)
 
-`GET /` (gzip page), `GET /api/status`, `GET /api/scan`, `POST /api/wifi {ssid,password}`,
+`GET /` (gzip page), `GET /api/status` (also `version`, `receivers{ok,total}`), `GET /api/scan`, `POST /api/wifi {ssid,password}`,
 `GET /api/info` (sampleRate, pinkRef, bandBins), `GET|POST /api/settings` (POST merges keys; ignores
 wifi and hostname), `POST /api/hostname {hostname}` (validates, saves, restarts after 1 s), `GET /api/calibrate`, `POST /api/calibrate/start` (pink), `POST /api/calibrate/silence`,
-`POST /api/calibrate/reset` (clears calibration and noise floor). WebSocket `/ws`: text JSON
-`{b[16] bars, e[16] band energies, v volume, p peak, f major peak}` and a 512-byte binary frame
-(256 raw + 256 corrected spectrum bins, each `round(40*log10(mag))`, i.e. 0.5 dB steps).
+`POST /api/calibrate/reset` (clears calibration and noise floor), `GET /api/settings/export` (backup file:
+no Wi-Fi block, no passwords), `POST /api/settings/import` (same rules as POST settings), `POST /api/reset
+{keepNetwork}` (defaults; keepNetwork keeps Wi-Fi and hostname; saves, restarts), `POST /api/update`
+(multipart field `file`: OTA image; restarts), `GET /api/receivers` (`{ageMs, list[{name,ip,status}]}`,
+status `receiving|no_packets|not_receive|no_audioreactive|unreachable`), `POST /api/receivers/scan`.
+WebSocket `/ws`: text JSON `{b[16] bars, e[16] band energies, v volume, p peak, f major peak}`.
 
-Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{squelch,gain,agc,inputLevel}`,
+Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{squelch,gain,agc,inputLevel,riseMs,fallMs,scale}`,
+`response` (derived on GET; on POST a preset name calm/normal/lively applied before explicit `audio` keys),
+`sending` (false = pause),
 `eq[5]{on,type,freq,gain,q}`, `cal[16]` (dB), `trim[16]` (dB, -24..12), `noise[16]`, `noiseLevel`.
 
 ## Decisions to keep
+
+- **Bar response.** Rise/fall are time constants (keep = exp(-23.22 ms / tau)); defaults 17/125 ms give
+  WLED's fixed 0.25/0.83 factors, and a test pins today's bars. Scaling modes 0-3 are ported from WLED
+  (`FFT_DOWNSCALE` only when mode > 0). Presets: calm (log, 50, 500), normal (sqrt, 17, 125), lively
+  (linear, 10, 60), in `settings.cpp` and `index.html`.
+- **OTA rollback.** The firmware overrides `verifyRollbackLater()` and marks a new image valid after 60 s
+  with audio running, or before a restart requested by the web UI. A crash or power cut earlier boots the
+  previous image.
 
 - **WLED fidelity.** The chain follows WLED v16.0.1 `usermods/audioreactive/audio_reactive.cpp`
   (fetch it from `raw.githubusercontent.com/wled/WLED/v16.0.1/...` to check). Read whole functions
@@ -140,6 +162,9 @@ Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{sq
   `.superpowers/sdd/xiao-audio-sync-sender/progress.md` (git-ignored).
 - Tasks 1-8 of the plan are done, plus extras (trims, spectrum, graphical EQ, integer FFT, step UI,
   silence measurement).
+- Branch `usability` (from `audio-sync-sender`): plan `plans/xiao-audio-sync-usability`, spec
+  `specs/xiao-audio-sync-usability`, ledger `.superpowers/sdd/xiao-audio-sync-usability/progress.md`.
+  Phase 1 (tasks 1-8) is done; phase 2 (MQTT for Home Assistant, tasks 9-11) is next.
 - Open:
   - Test with a real Brainboard in Sync Receive mode (needs Kyrill's OK; board must be on the XIAO's
     subnet). WLED-side unicast is untested.
