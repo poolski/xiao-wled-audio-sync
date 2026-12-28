@@ -20,7 +20,7 @@ AsyncWebServer server(80);
 AsyncWebSocket ws("/ws");
 std::atomic<bool> wifiChanged{false};
 std::atomic<uint32_t> restartAtMs{0};  // 0: no restart requested
-constexpr size_t kMaxBody = 2048;
+constexpr size_t kMaxBody = 4096;  // a settings backup is about 1.5 KB
 
 const char* state_name(NetState s) {
   switch (s) {
@@ -39,6 +39,8 @@ void send_json(AsyncWebServerRequest* req, int code, const JsonDocument& doc) {
   serializeJson(doc, out);
   req->send(code, "application/json", out.c_str());
 }
+
+void request_restart() { restartAtMs = millis() + 1000 | 1; }
 
 void send_error(AsyncWebServerRequest* req, int code, const char* message) {
   JsonDocument doc;
@@ -127,22 +129,47 @@ void handle_get_settings(AsyncWebServerRequest* req) {
 }
 
 // Wi-Fi and hostname are not changed here: Wi-Fi has its own endpoint, the hostname needs a restart.
+// The same rule applies to a backup restore, so both use apply_import.
 void handle_post_settings(AsyncWebServerRequest* req, const std::string& body) {
   {
     std::lock_guard<std::mutex> g(app_settings_lock());
-    Settings& s = app_settings();
-    Settings next = s;
-    if (!settings_from_json(body, next)) {
+    if (!apply_import(body, app_settings())) {
       send_error(req, 400, "invalid JSON");
       return;
     }
-    next.ssid = s.ssid;
-    next.password = s.password;
-    next.hostname = s.hostname;
-    s = next;
   }
   app_settings_changed();
   handle_get_settings(req);
+}
+
+void handle_export(AsyncWebServerRequest* req) {
+  std::string json;
+  {
+    std::lock_guard<std::mutex> g(app_settings_lock());
+    json = settings_export_json(app_settings());
+  }
+  AsyncWebServerResponse* res = req->beginResponse(200, "application/json", json.c_str());
+  res->addHeader("Content-Disposition", "attachment; filename=\"xiao-audio-sync-settings.json\"");
+  req->send(res);
+}
+
+// {"keepNetwork":true} keeps Wi-Fi and hostname. The settings are saved at once, then the device restarts.
+void handle_reset(AsyncWebServerRequest* req, const std::string& body) {
+  JsonDocument in;
+  if (deserializeJson(in, body) || !in.is<JsonObject>()) {
+    send_error(req, 400, "invalid JSON");
+    return;
+  }
+  const bool keepNetwork = in["keepNetwork"] | true;
+  {
+    std::lock_guard<std::mutex> g(app_settings_lock());
+    app_settings() = reset_settings(app_settings(), keepNetwork);
+    save_settings(app_settings());
+  }
+  request_restart();
+  JsonDocument doc;
+  doc["ok"] = true;
+  send_json(req, 200, doc);
 }
 
 void handle_info(AsyncWebServerRequest* req) {
@@ -211,7 +238,7 @@ void handle_hostname(AsyncWebServerRequest* req, const std::string& body) {
     save_settings(app_settings());
     name = app_settings().hostname;
   }
-  restartAtMs = millis() + 1000 | 1;
+  request_restart();
   JsonDocument doc;
   doc["ok"] = true;
   doc["hostname"] = name;
@@ -243,6 +270,9 @@ void web_begin() {
   server.on("/api/info", HTTP_GET, handle_info);
   server.on("/api/settings", HTTP_GET, handle_get_settings);
   on_json_post("/api/settings", handle_post_settings);
+  server.on("/api/settings/export", HTTP_GET, handle_export);
+  on_json_post("/api/settings/import", handle_post_settings);
+  on_json_post("/api/reset", handle_reset);
   server.on("/api/calibrate", HTTP_GET, handle_cal_status);
   server.on("/api/calibrate/silence", HTTP_POST, [](AsyncWebServerRequest* req) {
     app_calibration_start(Calibrator::Mode::Silence);

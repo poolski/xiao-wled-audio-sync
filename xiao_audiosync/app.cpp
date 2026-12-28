@@ -54,8 +54,11 @@ void set_flat_curve() {
   dsp.set_eq_curve(flat);
 }
 
+bool sendingOn = true;  // main loop only
+
 // Applies settings to the DSP and the sender. Called from the main loop only.
 void apply(const Settings& s, bool calibrating) {
+  sendingOn = s.sending;
   dsp.set_params(s.audio);
   dsp.set_bar_trim_db(s.barTrimDb);
   if (!calibrating) {
@@ -187,7 +190,7 @@ void app_loop() {
 
   const uint32_t now = millis();
   if (web_restart_due(now)) {
-    Serial.println("net: hostname changed, restarting");
+    Serial.println("app: restarting (requested by the web UI)");
     Serial.flush();
     ESP.restart();
   }
@@ -207,8 +210,9 @@ void app_loop() {
     lastSend = now;
     last = dsp.output();
     livePeak = livePeak || last.peak;
-    sync_sender_send(
-        make_sync_packet(last.sampleRaw, last.sampleSmth, last.peak, last.bands, last.fftMagnitude, last.fftMajorPeak));
+    if (sendingOn)
+      sync_sender_send(
+          make_sync_packet(last.sampleRaw, last.sampleSmth, last.peak, last.bands, last.fftMagnitude, last.fftMajorPeak));
   }
 
   if (now - lastLive >= kLiveIntervalMs) {

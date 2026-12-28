@@ -8,7 +8,8 @@ void web_begin();
 // True once after /api/wifi saved new credentials; the main loop then calls net_credentials_changed().
 bool web_take_wifi_change();
 
-// True when the delay after /api/hostname saved a new name has passed; the main loop then restarts.
+// True when the delay after a restart request (hostname, reset, firmware update) has passed; the main loop
+// then restarts.
 bool web_restart_due(uint32_t nowMs);
 
 // Sends a live frame to the WebSocket clients, if any. Main loop only.
