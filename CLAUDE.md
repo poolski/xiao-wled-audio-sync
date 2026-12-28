@@ -179,6 +179,9 @@ Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{sq
 - Sync packets every 22 ms: WLED drops packets that arrive less than 20 ms apart.
 - Multicast does not cross subnets. The Brainboards and the XIAO must be on the same network.
 - Hostname: one lowercase DNS label (RFC 1123), set on its own endpoint; a change restarts the device.
+- Wi-Fi uses a full channel scan and joins the strongest access point (`net.cpp`). The default fast
+  scan joined the first match, a distant AP (-95 dBm), and failed with 4-way handshake timeouts for up to
+  2.5 min after restarts. A full scan takes about 13 s. Disconnects are logged with the reason code.
 - Setup AP "Xiao Audio Sync" (open) when no SSID or no connection for 30 s; closes 60 s after the
   station connects. Wi-Fi passwords must not appear in logs, command lines or agent context.
 
@@ -208,8 +211,6 @@ Settings JSON keys: `wifi{ssid}`, `hostname`, `syncPort`, `unicast[]`, `audio{sq
   - Task 9: end-to-end acceptance (all bands within +-3 dB of pink after calibration, 30 min soak).
   - Final whole-branch review, then finish the branch.
   - The page has never been checked in a real browser by an agent; Kyrill checks it.
-  - After an OTA restart the Wi-Fi rejoin took 6 s, 87 s, and once did not happen until Kyrill acted.
-    Cause unknown.
   - DSP max (wall time) is 10-22 ms with Wi-Fi and the web UI busy, also with the balance off; 6-8 ms
     without network traffic. Blocks stay at 215/5 s.
   - The NVS save 2 s after a settings change stalls the main loop for about 0.28 s (about 13 packets).
