@@ -1,0 +1,17 @@
+# Build output
+build/
+*.bin
+*.elf
+*.map
+
+# Local Claude Code state
+.claude/
+
+# Docs stay out of git
+docs/
+
+# Host test binaries
+tests/bin/
+
+.DS_Store
+.superpowers/
