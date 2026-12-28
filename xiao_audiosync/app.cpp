@@ -8,6 +8,7 @@
 
 #include "audio_input.h"
 #include "net.h"
+#include "receivers.h"
 #include "settings_store.h"
 #include "sync_sender.h"
 #include "web.h"
@@ -195,6 +196,7 @@ void app_begin() {
   if (!audio_input_begin()) Serial.println("i2s: begin failed");
   xTaskCreate(audio_task, "audio", 8192, nullptr, 5, nullptr);
   net_begin(settings, settingsLock);
+  receivers_begin(settings, settingsLock);
   web_begin();
 }
 

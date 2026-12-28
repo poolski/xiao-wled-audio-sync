@@ -12,6 +12,7 @@
 
 #include "app.h"
 #include "net.h"
+#include "receivers.h"
 #include "settings_store.h"
 #include "sync_sender.h"
 #include "version.h"
@@ -94,6 +95,10 @@ void handle_status(AsyncWebServerRequest* req) {
   doc["packets"] = sync_sender_packets_sent();
   doc["uptime"] = millis() / 1000;
   doc["version"] = XAS_VERSION;
+  int rxOk = 0, rxTotal = 0;
+  receivers_count(&rxOk, &rxTotal);
+  doc["receivers"]["ok"] = rxOk;
+  doc["receivers"]["total"] = rxTotal;
   send_json(req, 200, doc);
 }
 
@@ -295,6 +300,22 @@ void handle_update_done(AsyncWebServerRequest* req) {
   send_json(req, 200, doc);
 }
 
+void handle_receivers(AsyncWebServerRequest* req) {
+  uint32_t ageMs = 0;
+  const std::vector<Receiver> list = receivers_list(&ageMs);
+  JsonDocument doc;
+  if (ageMs == UINT32_MAX) doc["ageMs"] = nullptr;
+  else doc["ageMs"] = ageMs;
+  JsonArray arr = doc["list"].to<JsonArray>();
+  for (const Receiver& r : list) {
+    JsonObject o = arr.add<JsonObject>();
+    o["name"] = r.name;
+    o["ip"] = r.ip;
+    o["status"] = rx_status_name(r.status);
+  }
+  send_json(req, 200, doc);
+}
+
 // Phones probe fixed URLs (generate_204, hotspot-detect.html, ...) to find a captive portal; on the setup
 // AP every unknown request is sent to the UI.
 void handle_not_found(AsyncWebServerRequest* req) {
@@ -325,6 +346,11 @@ void web_begin() {
   on_json_post("/api/settings", handle_post_settings);
   on_json_post("/api/reset", handle_reset);
   server.on("/api/update", HTTP_POST, handle_update_done, handle_update_chunk);
+  server.on("/api/receivers/scan", HTTP_POST, [](AsyncWebServerRequest* req) {
+    receivers_scan_now();
+    handle_receivers(req);
+  });
+  server.on("/api/receivers", HTTP_GET, handle_receivers);
   server.on("/api/calibrate", HTTP_GET, handle_cal_status);
   server.on("/api/calibrate/silence", HTTP_POST, [](AsyncWebServerRequest* req) {
     app_calibration_start(Calibrator::Mode::Silence);
