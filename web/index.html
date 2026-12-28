@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Keni Audio</title>
+<title>Xiao Audio Sync</title>
 <style>
   :root { --bg:#111; --panel:#1d1d1d; --line:#333; --text:#eee; --dim:#9a9a9a; --accent:#0af; --bad:#f55; --good:#5d5; --warn:#f90; }
   * { box-sizing: border-box; }
@@ -64,7 +64,7 @@
 </head>
 <body>
 <main>
-  <h1>Keni Audio</h1>
+  <h1>Xiao Audio Sync</h1>
   <div class="statusbar">
     <span>Wi-Fi: <b id="st-wifi">…</b></span>
     <span>Address: <b id="st-ip">…</b></span>
@@ -86,12 +86,17 @@
           <div class="row"><button id="save" type="submit">Save and connect</button></div>
         </form>
         <p id="wifi-msg" class="msg"></p>
+        <form id="host-form">
+          <div class="row"><label for="hostname">Device name</label><input id="hostname" maxlength="63" pattern="[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?" title="Letters, digits and '-', not at the start or end" autocomplete="off" required><span class="dim">.local</span><button id="hostsave" class="secondary" type="submit">Save and restart</button></div>
+        </form>
+        <p id="host-msg" class="msg"></p>
       </div>
       <div class="help">
         <h3>What this step does</h3>
         <p>This step connects the sender to the Wi-Fi network of the WLED controllers.</p>
         <p>The sender and the controllers must be on the same network. The sync data does not go to other networks.</p>
-        <p>If the sender cannot connect for 30 seconds, it opens the network "keni-audio-setup". Connect to that network to change the settings.</p>
+        <p>If the sender cannot connect for 30 seconds, it opens the network "Xiao Audio Sync". Connect to that network to change the settings.</p>
+        <p><b>Device name</b> gives the address http://NAME.local/. Use letters, digits and "-". Give each sender a different name. The sender restarts when you save a new name. This takes approximately 10 seconds.</p>
       </div>
     </div>
   </details>
@@ -752,6 +757,7 @@ async function refreshStatus() {
     if (lastPackets !== null) $("st-rate").textContent = `${((s.packets - lastPackets.n) / ((Date.now() - lastPackets.t) / 1000)).toFixed(0)} packets/s`;
     lastPackets = { n: s.packets, t: Date.now() };
     if ($("ssid").value === "" && s.ssid && document.activeElement !== $("ssid")) $("ssid").value = s.ssid;
+    if (first) $("hostname").value = s.hostname;
     if (first) { $("step1").open = s.state !== "connected"; $("step2").open = s.state === "connected"; redrawAll(); }
     if (pendingSsid && s.state === "connected" && s.ssid === pendingSsid) {
       setMsg($("wifi-msg"), `Connected. The new address is http://${s.ip}/ or http://${s.hostname}.local/. The setup network closes in approximately one minute.`, "good");
@@ -809,6 +815,26 @@ function showNets(nets) {
 }
 
 $("scan").onclick = scan;
+
+$("host-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const name = $("hostname").value.trim().toLowerCase();
+  if (netState && name === netState.hostname) { setMsg($("host-msg"), "This is the current name.", ""); return; }
+  $("hostsave").disabled = true;
+  try {
+    await api("/api/hostname", { hostname: name });
+    if (location.hostname.endsWith(".local")) {
+      setMsg($("host-msg"), `Saved. The sender restarts. This page opens http://${name}.local/ in 10 seconds.`, "good");
+      setTimeout(() => { location.href = `http://${name}.local/`; }, 10000);
+    } else {
+      setMsg($("host-msg"), `Saved. The sender restarts. After approximately 10 seconds, the address is http://${name}.local/.`, "good");
+      setTimeout(() => { $("hostsave").disabled = false; }, 10000);
+    }
+  } catch (e) {
+    setMsg($("host-msg"), e.message + ".", "bad");
+    $("hostsave").disabled = false;
+  }
+};
 
 $("wifi-form").onsubmit = async (ev) => {
   ev.preventDefault();
