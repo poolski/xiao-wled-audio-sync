@@ -117,3 +117,16 @@ bool settings_from_json(const std::string& json, Settings& inOut) {
   inOut = s;
   return true;
 }
+
+bool apply_wifi_request(const std::string& json, Settings& inOut) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json) || !doc["ssid"].is<const char*>()) return false;
+  const std::string ssid = doc["ssid"].as<const char*>();
+  std::string password = doc["password"].is<const char*>() ? doc["password"].as<const char*>() : "";
+  if (ssid.empty() || ssid.size() > 32) return false;
+  if (!password.empty() && (password.size() < 8 || password.size() > 63)) return false;
+  if (password.empty() && ssid == inOut.ssid) password = inOut.password;
+  inOut.ssid = ssid;
+  inOut.password = password;
+  return true;
+}

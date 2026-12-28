@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keni Audio</title>
+<style>
+  :root { --bg:#111; --panel:#222; --line:#333; --text:#eee; --dim:#999; --accent:#0af; --bad:#f55; --good:#5d5; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 system-ui, sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:12px; }
+  h1 { font-size:20px; margin:8px 0 12px; }
+  section { background:var(--panel); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  .dim { color:var(--dim); }
+  .row { display:flex; gap:8px; align-items:center; margin:6px 0; }
+  input, button { font:inherit; color:var(--text); background:#000; border:1px solid var(--line); border-radius:6px; padding:8px; }
+  input { flex:1; min-width:0; }
+  button { background:var(--accent); color:#000; border:0; font-weight:600; cursor:pointer; }
+  button.secondary { background:var(--line); color:var(--text); }
+  button:disabled { opacity:.5; cursor:default; }
+  ul.nets { list-style:none; margin:6px 0; padding:0; max-height:260px; overflow:auto; }
+  ul.nets li { display:flex; justify-content:space-between; padding:8px; border-bottom:1px solid var(--line); cursor:pointer; }
+  ul.nets li:hover, ul.nets li.sel { background:#2a3a44; }
+  .msg { min-height:1.4em; }
+  .msg.bad { color:var(--bad); } .msg.good { color:var(--good); }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:0; }
+  dt { color:var(--dim); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Keni Audio</h1>
+
+  <section id="status">
+    <h2>Status</h2>
+    <dl>
+      <dt>Wi-Fi</dt><dd id="st-wifi">…</dd>
+      <dt>Address</dt><dd id="st-ip">…</dd>
+      <dt>Sync packets</dt><dd id="st-packets">…</dd>
+    </dl>
+  </section>
+
+  <section id="wifi">
+    <h2>Wi-Fi</h2>
+    <p class="dim">Choose the network that the WLED controllers use.</p>
+    <div class="row">
+      <button id="scan" class="secondary" type="button">Scan</button>
+      <span id="scan-msg" class="dim"></span>
+    </div>
+    <ul id="nets" class="nets"></ul>
+    <form id="wifi-form">
+      <div class="row"><input id="ssid" placeholder="Network name (SSID)" maxlength="32" autocomplete="off" required></div>
+      <div class="row"><input id="password" type="password" placeholder="Password (leave empty to keep the current one)" maxlength="63" autocomplete="off"></div>
+      <div class="row"><button id="save" type="submit">Save and connect</button></div>
+    </form>
+    <p id="wifi-msg" class="msg"></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function setMsg(el, text, kind) {
+  el.textContent = text;
+  el.className = "msg" + (kind ? " " + kind : "");
+}
+
+let pendingSsid = null;
+
+async function refreshStatus() {
+  try {
+    const s = await api("/api/status");
+    const wifi = { connected: `Connected to ${s.ssid} (${s.rssi} dBm, channel ${s.channel})`,
+                   connecting: s.ssid ? `Connecting to ${s.ssid}…` : "Not set up",
+                   setup_ap: s.ssid ? `Cannot reach ${s.ssid}; setup network "${s.apSsid}" is open` : `Not set up; setup network "${s.apSsid}" is open` }[s.state];
+    $("st-wifi").textContent = wifi;
+    $("st-ip").textContent = s.state === "connected" ? `${s.ip}  (http://${s.hostname}.local/)` : (s.ip || "–");
+    $("st-packets").textContent = s.packets;
+    if ($("ssid").value === "" && s.ssid && document.activeElement !== $("ssid")) $("ssid").value = s.ssid;
+    if (pendingSsid && s.state === "connected" && s.ssid === pendingSsid) {
+      setMsg($("wifi-msg"), `Connected. New address: http://${s.ip}/ or http://${s.hostname}.local/ — this setup network closes in about a minute.`, "good");
+      pendingSsid = null;
+    }
+  } catch (e) {
+    $("st-wifi").textContent = "Device not reachable";
+  }
+}
+
+async function scan() {
+  $("scan").disabled = true;
+  $("scan-msg").textContent = "Scanning…";
+  try {
+    for (let i = 0; i < 20; i++) {
+      const r = await api("/api/scan");
+      if (!r.scanning) { showNets(r.networks || []); $("scan-msg").textContent = ""; return; }
+      await new Promise((ok) => setTimeout(ok, 700));
+    }
+    $("scan-msg").textContent = "Scan timed out";
+  } catch (e) {
+    $("scan-msg").textContent = "Scan failed: " + e.message;
+  } finally {
+    $("scan").disabled = false;
+  }
+}
+
+function showNets(nets) {
+  const best = new Map();
+  for (const n of nets) {
+    const key = n.ssid + "|" + n.band;
+    if (!best.has(key) || best.get(key).rssi < n.rssi) best.set(key, n);
+  }
+  const list = $("nets");
+  list.replaceChildren();
+  for (const n of [...best.values()].sort((a, b) => b.rssi - a.rssi)) {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = n.ssid + (n.open ? " (open)" : "");
+    const info = document.createElement("span");
+    info.className = "dim";
+    info.textContent = `${n.band}  ${n.rssi} dBm`;
+    li.append(name, info);
+    li.onclick = () => {
+      for (const x of list.children) x.classList.remove("sel");
+      li.classList.add("sel");
+      $("ssid").value = n.ssid;
+      $("password").value = "";
+      $("password").focus();
+    };
+    list.append(li);
+  }
+  if (!best.size) $("scan-msg").textContent = "No networks found";
+}
+
+$("scan").onclick = scan;
+
+$("wifi-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const ssid = $("ssid").value.trim();
+  const password = $("password").value;
+  if (password && (password.length < 8 || password.length > 63)) {
+    setMsg($("wifi-msg"), "The password must be 8 to 63 characters.", "bad");
+    return;
+  }
+  $("save").disabled = true;
+  try {
+    await api("/api/wifi", { ssid, password });
+    pendingSsid = ssid;
+    $("password").value = "";
+    setMsg($("wifi-msg"), `Saved. Connecting to ${ssid}… If you use this page through the setup network, stay on this page to see the new address.`);
+  } catch (e) {
+    setMsg($("wifi-msg"), "Not saved: " + e.message, "bad");
+  } finally {
+    $("save").disabled = false;
+  }
+};
+
+refreshStatus();
+setInterval(refreshStatus, 2000);
+</script>
+</body>
+</html>

@@ -25,3 +25,8 @@ std::string settings_to_json(const Settings& s, bool includePassword);
 // Merges the keys present in json into inOut, clamping values to their valid ranges.
 // Returns false and leaves inOut unchanged if json is not a JSON object.
 bool settings_from_json(const std::string& json, Settings& inOut);
+
+// Applies a Wi-Fi form post {"ssid":..., "password":...}. An empty or missing password keeps the stored
+// one if the SSID is unchanged (the UI never sees the password), and means an open network otherwise.
+// Returns false and leaves inOut unchanged for an SSID outside 1..32 bytes or a password outside 8..63.
+bool apply_wifi_request(const std::string& json, Settings& inOut);

@@ -96,5 +96,39 @@ static void test_unknown_filter_type_is_ignored() {
   CHECK(b.eq[0].gainDb == 3.0f);
 }
 
-TEST_MAIN(test_defaults(); test_round_trip(); test_password_hidden_and_kept(); test_garbage_leaves_settings_unchanged();
+static void test_wifi_request_sets_credentials() {
+  Settings s = changed();
+  CHECK(apply_wifi_request(R"({"ssid":"friend-net","password":"12345678"})", s));
+  CHECK(s.ssid == "friend-net" && s.password == "12345678");
+}
+
+static void test_wifi_request_empty_password_same_ssid_keeps_password() {
+  Settings s = changed();
+  CHECK(apply_wifi_request(R"({"ssid":"kitchen-2g","password":""})", s));
+  CHECK(s.password == "p\"ss word");
+  CHECK(apply_wifi_request(R"({"ssid":"kitchen-2g"})", s));
+  CHECK(s.password == "p\"ss word");
+}
+
+static void test_wifi_request_empty_password_new_ssid_is_open_network() {
+  Settings s = changed();
+  CHECK(apply_wifi_request(R"({"ssid":"cafe","password":""})", s));
+  CHECK(s.ssid == "cafe" && s.password.empty());
+}
+
+static void test_wifi_request_rejects_bad_input() {
+  const Settings a = changed();
+  Settings s = a;
+  CHECK(!apply_wifi_request("nope", s));
+  CHECK(!apply_wifi_request(R"({"password":"12345678"})", s));
+  CHECK(!apply_wifi_request(R"({"ssid":""})", s));
+  CHECK(!apply_wifi_request(R"({"ssid":"123456789012345678901234567890123"})", s));  // 33 bytes
+  CHECK(!apply_wifi_request(R"({"ssid":"x","password":"short"})", s));
+  CHECK(!apply_wifi_request(std::string(R"({"ssid":"x","password":")") + std::string(64, 'a') + "\"}", s));
+  CHECK(same(a, s));
+}
+
+TEST_MAIN(test_wifi_request_sets_credentials(); test_wifi_request_empty_password_same_ssid_keeps_password();
+          test_wifi_request_empty_password_new_ssid_is_open_network(); test_wifi_request_rejects_bad_input();
+          test_defaults(); test_round_trip(); test_password_hidden_and_kept(); test_garbage_leaves_settings_unchanged();
           test_missing_keys_keep_values(); test_out_of_range_values_are_clamped(); test_unknown_filter_type_is_ignored();)

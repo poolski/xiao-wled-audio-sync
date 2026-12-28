@@ -1,18 +1,21 @@
 // XIAO ESP32-C5 + INMP441 -> WLED V2 audio sync sender.
 #include <Arduino.h>
-#include <WiFi.h>
+#include <mutex>
 
 #include "audio_dsp.h"
 #include "audio_input.h"
+#include "net.h"
 #include "settings.h"
 #include "settings_store.h"
 #include "sync_sender.h"
+#include "web.h"
 
 namespace {
 constexpr uint32_t kSendIntervalMs = 22;  // WLED drops packets that arrive less than 20 ms apart
 
 AudioDsp dsp;
 Settings settings;
+std::mutex settingsLock;  // settings is shared with the web server task
 volatile uint32_t blocks = 0;
 volatile uint32_t lastBlockUs = 0;
 
@@ -27,41 +30,6 @@ void audio_task(void*) {
   }
 }
 
-void wifi_connect() {
-  if (settings.ssid.empty()) {
-    Serial.println("wifi: no credentials; run tools/provision_serial.py");
-    return;
-  }
-  WiFi.mode(WIFI_STA);
-  WiFi.setHostname(settings.hostname.c_str());
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
-  Serial.printf("wifi: connecting to \"%s\"\n", settings.ssid.c_str());
-}
-
-// Serial provisioning, one line: "wifi\t<ssid>\t<password>\n".
-void poll_serial() {
-  static String line;
-  while (Serial.available()) {
-    const char c = (char)Serial.read();
-    if (c != '\n') {
-      if (line.length() < 200) line += c;
-      continue;
-    }
-    line.trim();
-    const int t1 = line.indexOf('\t');
-    const int t2 = t1 < 0 ? -1 : line.indexOf('\t', t1 + 1);
-    if (line.startsWith("wifi") && t1 == 4 && t2 > t1) {
-      settings.ssid = line.substring(t1 + 1, t2).c_str();
-      settings.password = line.substring(t2 + 1).c_str();
-      save_settings(settings);
-      Serial.println("wifi: credentials saved");
-      WiFi.disconnect();
-      wifi_connect();
-    }
-    line = "";
-  }
-}
 }  // namespace
 
 void setup() {
@@ -73,29 +41,20 @@ void setup() {
   sync_sender_set_unicast(settings.unicastTargets);
   if (!audio_input_begin()) Serial.println("i2s: begin failed");
   xTaskCreate(audio_task, "audio", 8192, nullptr, 5, nullptr);
-  wifi_connect();
+  net_begin(settings, settingsLock);
+  web_begin(settings, settingsLock);
 }
 
 void loop() {
   static uint32_t lastSend = 0, lastLog = 0;
-  static bool wasConnected = false;
-  poll_serial();
+  net_loop();
+  if (web_take_wifi_change()) net_credentials_changed();
 
   const uint32_t now = millis();
   if (now - lastSend >= kSendIntervalMs) {
     lastSend = now;
     const AudioDsp::Output o = dsp.output();
     sync_sender_send(make_sync_packet(o.sampleRaw, o.sampleSmth, o.peak, o.bands, o.fftMagnitude, o.fftMajorPeak));
-  }
-
-  const bool connected = WiFi.status() == WL_CONNECTED;
-  if (connected != wasConnected) {
-    wasConnected = connected;
-    if (connected)
-      Serial.printf("wifi: connected, ip %s, rssi %d, channel %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI(),
-                    WiFi.channel());
-    else
-      Serial.println("wifi: disconnected");
   }
 
   if (now - lastLog >= 5000) {
