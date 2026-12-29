@@ -1,0 +1,11 @@
+{
+  "name": "Xiao Audio Sync",
+  "version": "dev",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-C5",
+      "parts": [{ "path": "xiao-audio-sync-full.bin", "offset": 0 }]
+    }
+  ]
+}

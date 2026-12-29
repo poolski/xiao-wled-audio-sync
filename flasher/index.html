@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xiao Audio Sync: install the firmware</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  code { background: #eee; padding: 0 .25rem; border-radius: 3px; }
+  .note { color: #555; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>Xiao Audio Sync</h1>
+<p>Install the firmware on a Seeed XIAO ESP32-C5 from this page. You do not need to install tools.</p>
+
+<ol>
+  <li>Use Chrome or Edge on a computer. Other browsers cannot connect to USB devices.</li>
+  <li>Connect the XIAO to the computer with a USB-C data cable.</li>
+  <li>Click <b>Connect</b>, select the XIAO in the list and follow the steps.</li>
+</ol>
+
+<esp-web-install-button manifest="manifest.json">
+  <span slot="unsupported">This browser cannot connect to USB devices. Use Chrome or Edge on a computer.</span>
+  <span slot="not-allowed">Open this page over HTTPS.</span>
+</esp-web-install-button>
+
+<p class="note">Version: <span id="version">unknown</span></p>
+
+<h2>After the install</h2>
+<p>The device starts an open Wi-Fi network "Xiao Audio Sync". Connect to it and set your Wi-Fi network.
+See the <a href="https://github.com/poolski/xiao-wled-audio-sync#readme">README</a> for the next steps.</p>
+
+<h2>Notes</h2>
+<ul>
+  <li>This install erases all settings on the device, also the Wi-Fi settings.</li>
+  <li>To update a device that already works, do not use this page. Download the <code>-ota.bin</code> file from the
+    <a href="https://github.com/poolski/xiao-wled-audio-sync/releases/latest">latest release</a> and use
+    <b>Firmware</b> in the device web UI. The update keeps the settings.</li>
+  <li>If the XIAO is not in the list, hold the BOOT button while you connect the cable, then try again.</li>
+</ul>
+
+<script>
+  fetch("manifest.json").then(r => r.json()).then(m => { document.getElementById("version").textContent = m.version; });
+</script>
+</body>
+</html>
