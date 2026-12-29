@@ -1,0 +1,117 @@
+name: firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  FQBN: esp32:esp32:XIAO_ESP32C5
+  CORE: esp32:esp32@4.0.0
+  BOARD_URL: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+          key: arduino-${{ env.CORE }}-${{ hashFiles('.github/workflows/firmware.yml') }}
+
+      - name: Install the core and libraries
+        run: |
+          arduino-cli core update-index --additional-urls "$BOARD_URL"
+          arduino-cli core install "$CORE" --additional-urls "$BOARD_URL"
+          arduino-cli lib install "ESP Async WebServer@3.12.1" "Async TCP@3.6.1" "ArduinoJson@7.4.3"
+
+      - name: Host tests
+        run: |
+          make -C tests ARDUINOJSON="$HOME/Arduino/libraries/ArduinoJson/src" 2>&1 | tee test.log
+          # A failed check does not always change the exit code.
+          ! grep -q "CHECK.*failed" test.log
+
+      - name: Compile
+        run: |
+          VERSION=$(git describe --tags --always --dirty)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          arduino-cli compile --fqbn "$FQBN" --build-path build \
+            --build-property "compiler.cpp.extra_flags=-DXAS_VERSION=\"$VERSION\"" xiao_audiosync
+
+      - name: Package
+        run: |
+          mkdir dist
+          cp build/xiao_audiosync.ino.bin "dist/xiao-audio-sync-$VERSION-ota.bin"
+          # The merged image fills the whole 8 MB flash. Drop the erased (0xFF) tail: the device
+          # keeps what is there, and the download is about 1.6 MB.
+          python3 -c 'import sys; d=open(sys.argv[1],"rb").read().rstrip(b"\xff"); d+=b"\xff"*(-len(d)%4096); open(sys.argv[2],"wb").write(d)' \
+            build/xiao_audiosync.ino.merged.bin "dist/xiao-audio-sync-$VERSION-full.bin"
+          (cd dist && sha256sum *.bin > SHA256SUMS)
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes
+
+  flasher:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: dist
+      # The flasher must load the image from the same site: release downloads have no CORS headers.
+      - name: Build the site
+        run: |
+          mkdir site
+          cp flasher/index.html site/
+          cp dist/*-full.bin site/xiao-audio-sync-full.bin
+          jq --arg v "$GITHUB_REF_NAME" '.version = $v' flasher/manifest.json > site/manifest.json
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
