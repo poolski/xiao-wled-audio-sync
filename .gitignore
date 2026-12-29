@@ -19,3 +19,6 @@ tests/bin/
 # Enclosure exports
 *.stl
 enclosure/out/
+
+# Early experiments, kept local
+spikes/
