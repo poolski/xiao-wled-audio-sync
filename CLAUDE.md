@@ -53,7 +53,12 @@ web UI, so every setting must be reachable from the UI. `README.md` has the user
 - `tools/`: `embed_web.py` (gzip page -> `web_assets.h`), `virtual_brainboard.py` (UDP receiver that
   decodes V2 packets; `--http 8090` (default) serves `/json/info` and advertises `_wled._tcp` with `dns-sd`;
   `--quiet` for background use), `gen_pink_reference.cpp`, `offline_calibrate.cpp`, `capture_usb_audio.py`.
-- `spikes/`: early I2S/web-server spike; not part of the firmware.
+- `flasher/`: ESP Web Tools install page and manifest (template; CI sets the version and adds
+  `xiao-audio-sync-full.bin`). Published to GitHub Pages; the image must be on the same site, because
+  release downloads have no CORS headers.
+- `.github/workflows/firmware.yml`: on push/PR to `main`, host tests + compile + artifacts. On a `v*` tag,
+  also a GitHub release (`-ota.bin`, `-full.bin`, `SHA256SUMS`) and the Pages flasher. The core and
+  library versions are pinned there; change them together with the local setup.
 - `enclosure/xiao_audio_sync_case.scad`: parametric 3D-printed case (base, front panel, lid).
 
 ## Commands
@@ -174,6 +179,9 @@ MQTT).
 - **OTA rollback.** The firmware overrides `verifyRollbackLater()` and marks a new image valid after 60 s
   with audio running, or before a restart requested by the web UI. A crash or power cut earlier boots the
   previous image.
+- **Release images.** `-full.bin` is the merged image without its erased (0xFF) tail (8 MB -> ~1.6 MB).
+  It covers NVS and otadata, so a full install erases the settings. `-ota.bin` is the app for
+  `/api/update` and keeps the settings.
 - Sync packets every 22 ms: WLED drops packets that arrive less than 20 ms apart.
 - Multicast does not cross subnets. The receivers and the XIAO must be on the same network.
 - Hostname: one lowercase DNS label (RFC 1123), set on its own endpoint; a change restarts the device.

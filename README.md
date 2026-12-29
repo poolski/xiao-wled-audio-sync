@@ -30,47 +30,26 @@ You do not need to change the firmware to change a setting.
 
 Connect L/R to GND. This puts the microphone on the left channel, which the firmware reads.
 
-## 2. Install the tools
+## 2. Install the firmware
 
-1. Install [arduino-cli](https://arduino.github.io/arduino-cli/).
-2. Install the ESP32 core, version 4.0.0:
+You do not have to build the firmware. Use one of these methods:
 
-   ```sh
-   arduino-cli config add board_manager.additional_urls \
-     https://espressif.github.io/arduino-esp32/package_esp32_index.json
-   arduino-cli core update-index
-   arduino-cli core install esp32:esp32@4.0.0
-   ```
+- **In the browser (easiest).** Open the [web installer](https://poolski.github.io/xiao-wled-audio-sync/)
+  in Chrome or Edge on a computer, connect the XIAO with a USB-C cable and click **Connect**.
+- **With esptool.** Download `xiao-audio-sync-<version>-full.bin` from the
+  [latest release](https://github.com/poolski/xiao-wled-audio-sync/releases/latest) and write it at
+  address 0:
 
-3. Install the libraries:
+  ```sh
+  esptool --chip esp32c5 write-flash 0x0 xiao-audio-sync-<version>-full.bin
+  ```
 
-   ```sh
-   arduino-cli lib install "ESP Async WebServer" "Async TCP" ArduinoJson
-   ```
+The full image erases all settings on the device. To update a device that already works, see
+[Update the firmware](#update-the-firmware).
 
-   Tested versions: ESP Async WebServer 3.12.1, Async TCP 3.6.1, ArduinoJson 7.4.3.
+To build the firmware yourself, see [Build from source](#build-from-source).
 
-## 3. Build and flash
-
-Run these commands from the repository root.
-
-```sh
-arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --build-path build \
-  --build-property "compiler.cpp.extra_flags=-DXAS_VERSION=\"$(git describe --always --dirty)\"" \
-  xiao_audiosync
-P=$(ls /dev/cu.usbmodem* | head -1)
-arduino-cli upload --fqbn esp32:esp32:XIAO_ESP32C5 --input-dir build -p $P xiao_audiosync
-```
-
-The `XAS_VERSION` flag sets the version that the web UI shows. Without the flag, the version is "dev".
-
-If the upload fails with "No serial data received":
-
-1. Hold the BOOT button and connect the USB cable.
-2. Flash again.
-3. Disconnect the cable and connect it again without the BOOT button.
-
-## 4. Connect the device to Wi-Fi
+## 3. Connect the device to Wi-Fi
 
 1. Power the device. With no Wi-Fi settings, it starts an open setup network "Xiao Audio Sync".
 2. Connect a phone or laptop to "Xiao Audio Sync". The setup page opens. If it does not open, go to
@@ -83,14 +62,14 @@ If the upload fails with "No serial data received":
 If the device cannot connect for 30 seconds, it starts the setup network again. It tries your network
 again every 30 seconds.
 
-## 5. Set up the WLED controllers
+## 4. Set up the WLED controllers
 
 On each WLED controller, open **Config > Usermods > AudioReactive** and set the sync mode to
 **Receive**. Keep the default UDP port 11988.
 
 The Xiao Audio Sync page shows the controllers that it finds, and if they receive the packets.
 
-## 6. Adjust the sound
+## 5. Adjust the sound
 
 Open the device page. The **Home** card has the main controls:
 
@@ -111,7 +90,13 @@ Each step has an explanation next to it. The device saves changes 2 seconds afte
 
 ## Update the firmware
 
-After the first flash, you can update over Wi-Fi. Use **Firmware** in the web UI, or:
+After the first install, you can update over Wi-Fi. The update keeps the settings.
+
+1. Download `xiao-audio-sync-<version>-ota.bin` from the
+   [latest release](https://github.com/poolski/xiao-wled-audio-sync/releases/latest).
+2. Open the device page, go to **Advanced setup > Firmware** and upload the file.
+
+You can also upload from the command line, for example a file that you built yourself:
 
 ```sh
 curl -4 -F "file=@build/xiao_audiosync.ino.bin" http://xiao-audio-sync.local/api/update
@@ -127,6 +112,48 @@ the device automatically. Set the broker in **Advanced setup > Home Assistant**.
 switches and controls for sending, response, gain, squelch, AGC and restart, and sensors for music,
 level, receivers and Wi-Fi signal.
 
+## Build from source
+
+### Install the tools
+
+1. Install [arduino-cli](https://arduino.github.io/arduino-cli/).
+2. Install the ESP32 core, version 4.0.0:
+
+   ```sh
+   arduino-cli config add board_manager.additional_urls \
+     https://espressif.github.io/arduino-esp32/package_esp32_index.json
+   arduino-cli core update-index
+   arduino-cli core install esp32:esp32@4.0.0
+   ```
+
+3. Install the libraries:
+
+   ```sh
+   arduino-cli lib install "ESP Async WebServer" "Async TCP" ArduinoJson
+   ```
+
+   Tested versions: ESP Async WebServer 3.12.1, Async TCP 3.6.1, ArduinoJson 7.4.3.
+
+### Build and flash
+
+Run these commands from the repository root.
+
+```sh
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C5 --build-path build \
+  --build-property "compiler.cpp.extra_flags=-DXAS_VERSION=\"$(git describe --always --dirty)\"" \
+  xiao_audiosync
+P=$(ls /dev/cu.usbmodem* | head -1)
+arduino-cli upload --fqbn esp32:esp32:XIAO_ESP32C5 --input-dir build -p $P xiao_audiosync
+```
+
+The `XAS_VERSION` flag sets the version that the web UI shows. Without the flag, the version is "dev".
+
+If the upload fails with "No serial data received":
+
+1. Hold the BOOT button and connect the USB cable.
+2. Flash again.
+3. Disconnect the cable and connect it again without the BOOT button.
+
 ## Develop
 
 Run the host tests:
@@ -137,6 +164,10 @@ make -C tests
 
 Each test file must print "0 failures". A failed check does not always change the exit code, so read
 the output.
+
+To make a release, push a tag such as `v1.0.0`. The `firmware` GitHub workflow runs the tests, builds
+the firmware, creates a GitHub release with the `-ota.bin` and `-full.bin` files, and updates the web
+installer. Each push to `main` also builds the firmware and keeps the files as workflow artifacts.
 
 After a change to `web/index.html`, generate `xiao_audiosync/web_assets.h` again:
 
