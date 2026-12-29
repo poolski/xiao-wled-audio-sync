@@ -6,6 +6,7 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -98,11 +99,16 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" --generate-notes
 
+  # The site has the full image of every release, so the page can offer a version selector.
+  # Run the workflow by hand to rebuild the site without a new release.
   flasher:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.release.result != 'failure' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+    needs: [build, release]
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
@@ -110,17 +116,10 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: firmware
-          path: dist
-      # The flasher must load the image from the same site: release downloads have no CORS headers.
       - name: Build the site
-        run: |
-          mkdir site
-          cp flasher/index.html site/
-          cp dist/*-full.bin site/xiao-audio-sync-full.bin
-          jq --arg v "$GITHUB_REF_NAME" '.version = $v' flasher/manifest.json > site/manifest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: flasher/build-site.sh site
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -53,11 +53,13 @@ web UI, so every setting must be reachable from the UI. `README.md` has the user
 - `tools/`: `embed_web.py` (gzip page -> `web_assets.h`), `virtual_brainboard.py` (UDP receiver that
   decodes V2 packets; `--http 8090` (default) serves `/json/info` and advertises `_wled._tcp` with `dns-sd`;
   `--quiet` for background use), `gen_pink_reference.cpp`, `offline_calibrate.cpp`, `capture_usb_audio.py`.
-- `flasher/`: ESP Web Tools install page and manifest (template; CI sets the version and adds
-  `xiao-audio-sync-full.bin`). Published to GitHub Pages; the image must be on the same site, because
-  release downloads have no CORS headers.
+- `flasher/`: ESP Web Tools install page with a version selector, and a manifest template.
+  `build-site.sh OUTDIR` downloads the `-full.bin` of every release into `<tag>/` with its own manifest
+  and writes `versions.json` (newest first). Published to GitHub Pages; the images must be on the same
+  site, because release downloads have no CORS headers.
 - `.github/workflows/firmware.yml`: on push/PR to `main`, host tests + compile + artifacts. On a `v*` tag,
-  also a GitHub release (`-ota.bin`, `-full.bin`, `SHA256SUMS`) and the Pages flasher. The core and
+  also a GitHub release (`-ota.bin`, `-full.bin`, `SHA256SUMS`) and the Pages flasher. A manual run
+  (`gh workflow run firmware.yml`) rebuilds the flasher site without a release. The core and
   library versions are pinned there; change them together with the local setup.
 - `enclosure/xiao_audio_sync_case.scad`: parametric 3D-printed case (base, front panel, lid).
 

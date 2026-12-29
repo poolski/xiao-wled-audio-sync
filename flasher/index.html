@@ -18,15 +18,20 @@
 <ol>
   <li>Use Chrome or Edge on a computer. Other browsers cannot connect to USB devices.</li>
   <li>Connect the XIAO to the computer with a USB-C data cable.</li>
+  <li>Select the version. The newest version is the default.</li>
   <li>Click <b>Connect</b>, select the XIAO in the list and follow the steps.</li>
 </ol>
 
-<esp-web-install-button manifest="manifest.json">
+<p>
+  <label for="version">Version:</label>
+  <select id="version" disabled><option>Loading...</option></select>
+  <a id="notes" href="https://github.com/poolski/xiao-wled-audio-sync/releases">Release notes</a>
+</p>
+
+<esp-web-install-button id="install">
   <span slot="unsupported">This browser cannot connect to USB devices. Use Chrome or Edge on a computer.</span>
   <span slot="not-allowed">Open this page over HTTPS.</span>
 </esp-web-install-button>
-
-<p class="note">Version: <span id="version">unknown</span></p>
 
 <h2>After the install</h2>
 <p>The device starts an open Wi-Fi network "Xiao Audio Sync". Connect to it and set your Wi-Fi network.
@@ -42,7 +47,21 @@ See the <a href="https://github.com/poolski/xiao-wled-audio-sync#readme">README<
 </ul>
 
 <script>
-  fetch("manifest.json").then(r => r.json()).then(m => { document.getElementById("version").textContent = m.version; });
+  const select = document.getElementById("version");
+  const install = document.getElementById("install");
+  const notes = document.getElementById("notes");
+  function choose(tag) {
+    install.setAttribute("manifest", tag + "/manifest.json");
+    notes.href = "https://github.com/poolski/xiao-wled-audio-sync/releases/tag/" + encodeURIComponent(tag);
+  }
+  fetch("versions.json").then(r => r.json()).then(tags => {
+    select.replaceChildren(...tags.map((tag, i) => new Option(i === 0 ? tag + " (newest)" : tag, tag)));
+    select.disabled = false;
+    choose(tags[0]);
+  }).catch(() => {
+    select.replaceChildren(new Option("Cannot load the versions"));
+  });
+  select.addEventListener("change", () => choose(select.value));
 </script>
 </body>
 </html>
