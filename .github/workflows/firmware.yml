@@ -25,10 +25,12 @@ jobs:
 
       - uses: arduino/setup-arduino-cli@v2
 
-      - uses: actions/cache@v6
+      - id: cache
+        uses: actions/cache@v6
         with:
           path: |
             ~/.arduino15
+            !~/.arduino15/staging
             ~/Arduino/libraries
           key: arduino-${{ env.CORE }}-${{ hashFiles('.github/workflows/firmware.yml') }}
 
@@ -37,6 +39,16 @@ jobs:
           arduino-cli core update-index --additional-urls "$BOARD_URL"
           arduino-cli core install "$CORE" --additional-urls "$BOARD_URL"
           arduino-cli lib install "ESP Async WebServer@3.12.1" "Async TCP@3.6.1" "ArduinoJson@7.4.3"
+
+      # The core installs toolchains and prebuilt libraries for every ESP32 chip (about 9 GB).
+      # The C5 needs only the RISC-V toolchain, esp32c5-libs and esptool; keep the cache small.
+      - name: Remove tools for other chips
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cd ~/.arduino15/packages/esp32/tools
+          find . -maxdepth 1 -name '*-libs' ! -name esp32c5-libs -exec rm -rf {} +
+          rm -rf esp-x32 xtensa-esp-elf-gdb riscv32-esp-elf-gdb openocd-esp32 ~/.arduino15/staging
+          du -sh ~/.arduino15
 
       - name: Host tests
         run: |
